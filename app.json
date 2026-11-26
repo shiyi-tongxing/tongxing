@@ -1,0 +1,80 @@
+{
+  "expo": {
+    "name": "同行 · 情侣位置共享",
+    "slug": "couple-location",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "scheme": "couplelocation",
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#FFF1F4"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.yourname.couplelocation",
+      "buildNumber": "1",
+      "infoPlist": {
+        "UIBackgroundModes": [
+          "location",
+          "fetch",
+          "remote-notification"
+        ],
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "同行需要在后台持续获取您的位置，以便让伴侣实时看到您的位置与停留地点。",
+        "NSLocationWhenInUseUsageDescription": "同行需要您的位置来实现实时位置共享与停留时间统计。"
+      },
+      "appGroupIdentifier": "group.com.yourname.couplelocation"
+    },
+    "android": {
+      "package": "com.yourname.couplelocation",
+      "versionCode": 1,
+      "permissions": [
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_BACKGROUND_LOCATION",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_LOCATION",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.RECEIVE_BOOT_COMPLETED",
+        "android.permission.WAKE_LOCK"
+      ]
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-location",
+        {
+          "locationAlwaysAndWhenInUsePermission": "允许「同行」在后台获取位置，以便与伴侣实时共享位置与停留地点。",
+          "locationWhenInUsePermission": "允许「同行」获取您的位置，用于实时位置共享。",
+          "isIosBackgroundLocationEnabled": true,
+          "isAndroidBackgroundLocationEnabled": true
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/notification_icon.png",
+          "color": "#FF5C8A",
+          "sounds": []
+        }
+      ],
+      [
+        "expo-background-fetch",
+        {
+          "minimumFetchInterval": 15
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": false
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "00000000-0000-0000-0000-000000000000"
+      }
+    }
+  }
+}

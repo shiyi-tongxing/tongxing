@@ -1,0 +1,249 @@
+import React, { useState } from 'react';
+import {
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  View,
+  Text,
+  TouchableOpacity,
+  Alert,
+  ActivityIndicator,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { router } from 'expo-router';
+import { usePartner } from '@/hooks/usePartner';
+import { theme } from '@/theme';
+import { PartnerMap } from '@/components/PartnerMap';
+import { StatusCard } from '@/components/StatusCard';
+import { isDemoMode } from '@/lib/demo';
+
+export default function HomeScreen() {
+  const {
+    loading, profile, partnerId, snapshot, settings,
+    permissionGranted, tracking, refresh, enableTracking,
+  } = usePartner();
+  const [enabling, setEnabling] = useState(false);
+
+  const handleEnable = async () => {
+    setEnabling(true);
+    try {
+      await enableTracking();
+      Alert.alert('已开启', '位置共享已启动，关闭 APP 也会在后台继续共享');
+    } catch (e: any) {
+      Alert.alert('需要定位权限', e.message ?? '请允许定位权限', [
+        { text: '稍后' },
+        { text: '去设置', onPress: () => router.push('/settings') },
+      ]);
+    } finally {
+      setEnabling(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <SafeAreaView style={styles.center}>
+        <ActivityIndicator size="large" color={theme.colors.primary} />
+        <Text style={styles.loadingText}>正在连接…</Text>
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <SafeAreaView style={styles.safe}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
+        {isDemoMode() && (
+          <View style={styles.demoBanner}>
+            <Ionicons name="information-circle" size={16} color="#A96B20" />
+            <Text style={styles.demoBannerText}>演示模式 · 当前为模拟数据，配置 Supabase 后显示真实位置</Text>
+          </View>
+        )}
+
+        <View style={styles.header}>
+          <View>
+            <Text style={styles.title}>同行</Text>
+            <Text style={styles.subtitle}>每一刻，都知道你在哪里</Text>
+          </View>
+          <TouchableOpacity style={styles.iconBtn} onPress={() => router.push('/settings')}>
+            <Ionicons name="settings-outline" size={22} color={theme.colors.text} />
+          </TouchableOpacity>
+        </View>
+
+        {!partnerId ? (
+          <View style={styles.pairCard}>
+            <View style={styles.pairIllustration}>
+              <Text style={styles.pairEmoji}>💕</Text>
+            </View>
+            <Text style={styles.pairTitle}>还没有绑定伴侣</Text>
+            <Text style={styles.pairDesc}>
+              用邀请码互相绑定后，就能实时看到对方的位置、停留地点和停留时长，不用打开 APP 也能在桌面看到。
+            </Text>
+            <TouchableOpacity style={styles.primaryBtn} onPress={() => router.push('/pair')}>
+              <Text style={styles.primaryBtnText}>立即绑定伴侣</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => router.push('/pair')}>
+              <Text style={styles.linkText}>我已有邀请码，输入绑定 →</Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <>
+            <StatusCard snapshot={snapshot} onRefresh={refresh} />
+            <PartnerMap snapshot={snapshot} />
+
+            <View style={styles.quickRow}>
+              <TouchableOpacity style={styles.quickCard} onPress={() => router.push('/stays')}>
+                <Ionicons name="time-outline" size={22} color={theme.colors.primary} />
+                <Text style={styles.quickText}>停留记录</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.quickCard} onPress={() => router.push('/pair')}>
+                <Ionicons name="key-outline" size={22} color={theme.colors.orange} />
+                <Text style={styles.quickText}>邀请码</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.quickCard} onPress={() => router.push('/settings')}>
+                <Ionicons name="options-outline" size={22} color={theme.colors.blue} />
+                <Text style={styles.quickText}>查看设置</Text>
+              </TouchableOpacity>
+            </View>
+
+            {!tracking && (
+              <TouchableOpacity style={styles.enableCard} onPress={handleEnable} disabled={enabling}>
+                {enabling ? (
+                  <ActivityIndicator color={theme.colors.primary} />
+                ) : (
+                  <>
+                    <Ionicons name="location-outline" size={22} color={theme.colors.primary} />
+                    <View style={styles.enableText}>
+                      <Text style={styles.enableTitle}>开启后台位置共享</Text>
+                      <Text style={styles.enableSub}>关闭 APP 也能让 TA 看到你的位置</Text>
+                    </View>
+                    <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
+                  </>
+                )}
+              </TouchableOpacity>
+            )}
+
+            {tracking && !permissionGranted && (
+              <Text style={styles.tip}>提示：系统后台定位未完全开启，请到设置里允许「始终定位」</Text>
+            )}
+
+            <View style={styles.widgetHint}>
+              <Ionicons name="sparkles-outline" size={16} color={theme.colors.primary} />
+              <Text style={styles.widgetHintText}>
+                桌面小组件 / 锁屏 / 通知栏 的显示方式可在「设置」中单独开关
+              </Text>
+            </View>
+          </>
+        )}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: { flex: 1, backgroundColor: theme.colors.bg },
+  scroll: { paddingBottom: 36 },
+  demoBanner: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    backgroundColor: '#FFF6E8', marginHorizontal: 16, marginTop: 10,
+    paddingVertical: 8, paddingHorizontal: 10, borderRadius: 10,
+  },
+  demoBannerText: { fontSize: 11, color: '#A96B20', marginLeft: 6 },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.colors.bg },
+  loadingText: { marginTop: 12, color: theme.colors.textSub, fontSize: theme.font.sm },
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingTop: 18,
+    paddingBottom: 12,
+  },
+  title: { fontSize: 30, fontWeight: '800', color: theme.colors.text },
+  subtitle: { fontSize: theme.font.sm, color: theme.colors.textSub, marginTop: 2 },
+  iconBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: theme.colors.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOpacity: 0.06,
+    shadowRadius: 6,
+    elevation: 3,
+  },
+  pairCard: {
+    backgroundColor: theme.colors.card,
+    margin: 16,
+    borderRadius: theme.radius.lg,
+    padding: 24,
+    alignItems: 'center',
+    shadowColor: theme.colors.shadow,
+    shadowOpacity: 1,
+    shadowRadius: 14,
+    elevation: 4,
+  },
+  pairIllustration: {
+    width: 96,
+    height: 96,
+    borderRadius: 48,
+    backgroundColor: theme.colors.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 18,
+  },
+  pairEmoji: { fontSize: 46 },
+  pairTitle: { fontSize: theme.font.xl, fontWeight: '800', color: theme.colors.text },
+  pairDesc: {
+    fontSize: theme.font.sm,
+    color: theme.colors.textSub,
+    textAlign: 'center',
+    lineHeight: 22,
+    marginTop: 10,
+    marginBottom: 22,
+  },
+  primaryBtn: {
+    backgroundColor: theme.colors.primary,
+    borderRadius: 26,
+    paddingVertical: 14,
+    paddingHorizontal: 46,
+    alignItems: 'center',
+  },
+  primaryBtnText: { color: theme.colors.white, fontSize: theme.font.md, fontWeight: '700' },
+  linkText: { color: theme.colors.primary, fontSize: theme.font.sm, marginTop: 16 },
+  quickRow: { flexDirection: 'row', marginHorizontal: 16, marginTop: 16, gap: 10 },
+  quickCard: {
+    flex: 1,
+    backgroundColor: theme.colors.card,
+    borderRadius: theme.radius.md,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  quickText: { fontSize: theme.font.xs, color: theme.colors.text, marginTop: 6 },
+  enableCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: theme.colors.primaryLight,
+    borderRadius: theme.radius.md,
+    padding: 14,
+    marginHorizontal: 16,
+    marginTop: 16,
+  },
+  enableText: { flex: 1, marginLeft: 12 },
+  enableTitle: { fontSize: theme.font.md, fontWeight: '700', color: theme.colors.text },
+  enableSub: { fontSize: theme.font.xs, color: theme.colors.textSub, marginTop: 3 },
+  tip: {
+    fontSize: theme.font.xs,
+    color: theme.colors.orange,
+    marginHorizontal: 20,
+    marginTop: 12,
+    lineHeight: 18,
+  },
+  widgetHint: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 22,
+    paddingHorizontal: 24,
+  },
+  widgetHintText: { fontSize: 11, color: theme.colors.textSub, marginLeft: 6, textAlign: 'center' },
+});

@@ -1,0 +1,212 @@
+import React, { useState } from 'react';
+import {
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  View,
+  Text,
+  TouchableOpacity,
+  Alert,
+  TextInput,
+  ActivityIndicator,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { router } from 'expo-router';
+import { theme } from '@/theme';
+import { SettingSwitch } from '@/components/SettingSwitch';
+import { usePartner } from '@/hooks/usePartner';
+import { patchSettings } from '@/lib/settings';
+import { updateMyProfile, unpair } from '@/lib/supabase';
+import { clearPartnerSession } from '@/lib/session';
+import { clearWidgetData, isNativeWidgetAvailable } from '@/lib/widgetBridge';
+import { requestNotificationPermission } from '@/lib/notifications';
+
+export default function SettingsScreen() {
+  const {
+    settings, reloadSettings, profile, tracking, enableTracking, reloadProfile,
+  } = usePartner();
+  const [saving, setSaving] = useState(false);
+  const [nameDraft, setNameDraft] = useState<string | null>(null);
+  const nativeWidget = isNativeWidgetAvailable();
+
+  const toggle = async (key: keyof typeof settings, value: boolean) => {
+    await patchSettings({ [key]: value });
+    await reloadSettings();
+  };
+
+  const saveName = async () => {
+    if (!nameDraft?.trim()) return;
+    setSaving(true);
+    try {
+      await updateMyProfile({ display_name: nameDraft.trim() });
+      await reloadProfile();
+      setNameDraft(null);
+      Alert.alert('已保存');
+    } catch (e: any) {
+      Alert.alert('保存失败', e.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleUnpair = () => {
+    Alert.alert('解除绑定', '解除后双方都无法再看到对方的位置，确定吗？', [
+      { text: '取消' },
+      {
+        text: '确定解除',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await unpair();
+            await clearPartnerSession();
+            await clearWidgetData();
+            await reloadProfile();
+            router.back();
+          } catch (e: any) {
+            Alert.alert('解绑失败', e.message);
+          }
+        },
+      },
+    ]);
+  };
+
+  return (
+    <SafeAreaView style={styles.safe}>
+      <ScrollView contentContainerStyle={styles.scroll}>
+        <View style={styles.header}>
+          <TouchableOpacity onPress={() => router.back()} style={styles.back}>
+            <Ionicons name="chevron-back" size={24} color={theme.colors.text} />
+          </TouchableOpacity>
+          <Text style={styles.title}>设置</Text>
+          <View style={styles.back} />
+        </View>
+
+        <Text style={styles.section}>不打开 APP 查看对方</Text>
+        <SettingSwitch
+          icon="grid-outline"
+          title="手机桌面小组件"
+          desc="在主屏幕添加小组件，抬眼就能看到 TA 在哪、停留了多久"
+          value={settings.desktopWidget}
+          onChange={(v) => toggle('desktopWidget', v)}
+        />
+        <SettingSwitch
+          icon="lock-closed-outline"
+          title="锁屏界面显示"
+          desc="iPhone 需 iOS 16+ 添加锁屏小组件；安卓部分机型支持"
+          value={settings.lockScreenWidget}
+          onChange={(v) => toggle('lockScreenWidget', v)}
+        />
+        <SettingSwitch
+          icon="notifications-outline"
+          title="通知栏常驻"
+          desc="在通知栏固定显示 TA 的位置（iOS 系统限制，以小组件为主）"
+          value={settings.persistentNotification}
+          onChange={(v) => toggle('persistentNotification', v)}
+        />
+
+        {!nativeWidget && (
+          <View style={styles.warning}>
+            <Ionicons name="information-circle-outline" size={18} color={theme.colors.orange} />
+            <Text style={styles.warningText}>
+              当前为 JS 版本，原生小组件尚未接入。按 README 完成原生模块接入后，小组件才会出现在桌面。
+            </Text>
+          </View>
+        )}
+
+        <Text style={styles.section}>位置与隐私</Text>
+        <SettingSwitch
+          icon="location-outline"
+          title="共享我的位置"
+          desc="关闭后 TA 将看不到你的位置，你仍可以看到 TA"
+          value={settings.shareMyLocation}
+          onChange={(v) => toggle('shareMyLocation', v)}
+        />
+        <SettingSwitch
+          icon="map-outline"
+          title="显示具体地标"
+          desc="把坐标转换为「XX 路 / XX 商场」等地名，需要联网查询公开地图服务"
+          value={settings.enableGeocode}
+          onChange={(v) => toggle('enableGeocode', v)}
+        />
+
+        <TouchableOpacity style={styles.rowButton} onPress={async () => {
+          try { await enableTracking(); Alert.alert('后台定位已开启'); }
+          catch (e: any) { Alert.alert('开启失败', e.message ?? '请检查系统定位权限'); }
+        }}>
+          <Ionicons name={tracking ? 'checkmark-circle' : 'shield-outline'} size={20}
+            color={tracking ? theme.colors.green : theme.colors.primary} />
+          <View style={styles.rowButtonText}>
+            <Text style={styles.rowButtonTitle}>{tracking ? '后台定位运行中' : '开启后台定位'}</Text>
+            <Text style={styles.rowButtonSub}>让 APP 关闭后也能持续共享位置（较耗电）</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
+        </TouchableOpacity>
+
+        <Text style={styles.section}>我的资料</Text>
+        <View style={styles.nameCard}>
+          <Text style={styles.nameLabel}>TA 看到的名字</Text>
+          <View style={styles.nameRow}>
+            <TextInput
+              style={styles.nameInput}
+              value={nameDraft ?? profile?.display_name ?? ''}
+              onChangeText={setNameDraft}
+              placeholder="输入昵称"
+              placeholderTextColor={theme.colors.textSub}
+            />
+            <TouchableOpacity style={styles.saveBtn} onPress={saveName} disabled={saving}>
+              {saving ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.saveText}>保存</Text>}
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        <TouchableOpacity style={styles.dangerBtn} onPress={handleUnpair}>
+          <Ionicons name="unlink-outline" size={18} color={theme.colors.red} />
+          <Text style={styles.dangerText}>解除伴侣绑定</Text>
+        </TouchableOpacity>
+
+        <Text style={styles.about}>同行 v1.0.0 · 位置仅你们两人可见</Text>
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: { flex: 1, backgroundColor: theme.colors.bg },
+  scroll: { paddingBottom: 40 },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, paddingTop: 10, paddingBottom: 14 },
+  back: { width: 44, alignItems: 'center' },
+  title: { fontSize: theme.font.lg, fontWeight: '700', color: theme.colors.text },
+  section: { fontSize: theme.font.sm, fontWeight: '700', color: theme.colors.primary, marginHorizontal: 18, marginTop: 20, marginBottom: 8 },
+  warning: {
+    flexDirection: 'row', alignItems: 'flex-start',
+    backgroundColor: '#FFF6E8', borderRadius: theme.radius.md,
+    padding: 12, marginHorizontal: 16, marginBottom: 6,
+  },
+  warningText: { flex: 1, marginLeft: 8, fontSize: 11, color: '#A96B20', lineHeight: 17 },
+  rowButton: {
+    flexDirection: 'row', alignItems: 'center',
+    backgroundColor: theme.colors.card, borderRadius: theme.radius.md,
+    padding: 14, marginHorizontal: 16, marginBottom: 10,
+  },
+  rowButtonText: { flex: 1, marginLeft: 12 },
+  rowButtonTitle: { fontSize: theme.font.md, fontWeight: '600', color: theme.colors.text },
+  rowButtonSub: { fontSize: theme.font.xs, color: theme.colors.textSub, marginTop: 3 },
+  nameCard: { backgroundColor: theme.colors.card, borderRadius: theme.radius.md, padding: 14, marginHorizontal: 16, marginBottom: 6 },
+  nameLabel: { fontSize: theme.font.xs, color: theme.colors.textSub, marginBottom: 8 },
+  nameRow: { flexDirection: 'row', gap: 8 },
+  nameInput: {
+    flex: 1, borderWidth: 1, borderColor: theme.colors.border,
+    borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10,
+    color: theme.colors.text, backgroundColor: theme.colors.bg,
+  },
+  saveBtn: { backgroundColor: theme.colors.primary, borderRadius: 10, paddingHorizontal: 18, justifyContent: 'center' },
+  saveText: { color: '#fff', fontWeight: '600' },
+  dangerBtn: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    marginHorizontal: 16, marginTop: 24, paddingVertical: 14,
+    borderRadius: theme.radius.md, borderWidth: 1, borderColor: '#FFD6DC',
+    backgroundColor: '#FFF5F6', gap: 6,
+  },
+  dangerText: { color: theme.colors.red, fontWeight: '600' },
+  about: { textAlign: 'center', color: theme.colors.textSub, fontSize: 11, marginTop: 28 },
+});

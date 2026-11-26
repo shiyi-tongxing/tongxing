@@ -1,0 +1,25 @@
+node_modules/
+.expo/
+dist/
+web-build/
+npm-debug.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.orig.*
+*.log
+
+# 环境变量（含密钥，不要提交）
+.env
+.env.local
+.env.*.local
+
+# macOS
+.DS_Store
+
+# 原生构建产物（使用 EAS Build 时不需要提交 ios/android 目录）
+# 如需自行接入原生小组件，请保留这两个目录并提交
+# ios/
+# android/

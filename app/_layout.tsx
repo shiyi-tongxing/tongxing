@@ -1,0 +1,24 @@
+import React from 'react';
+import { Stack } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
+import { PartnerProvider } from '@/hooks/usePartner';
+
+export default function RootLayout() {
+  return (
+    <PartnerProvider>
+      <StatusBar style="dark" />
+      <Stack
+        screenOptions={{
+          headerShown: false,
+          contentStyle: { backgroundColor: '#FFF8FA' },
+          animation: 'slide_from_right',
+        }}
+      >
+        <Stack.Screen name="index" />
+        <Stack.Screen name="pair" />
+        <Stack.Screen name="settings" />
+        <Stack.Screen name="stays" />
+      </Stack>
+    </PartnerProvider>
+  );
+}

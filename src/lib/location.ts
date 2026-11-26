@@ -1,0 +1,255 @@
+import * as Location from 'expo-location';
+import * as TaskManager from 'expo-task-manager';
+import { Linking, Platform } from 'react-native';
+import {
+  FOREGROUND_INTERVAL_MS,
+  LOCATION_ACCURACY,
+  LOCATION_INTERVAL_MS,
+  LOCATION_TASK_NAME,
+} from './config';
+import { ensureSignedIn, getLatestLocation, getCurrentStay, publishLocation } from './supabase';
+import { loadSettings } from './settings';
+import { getPartnerId, getPartnerMeta } from './session';
+import { processLocationSample } from './stayDetection';
+import { publishSnapshotToWidgets } from './widgetBridge';
+import { showPersistentNotification } from './notifications';
+import { haversineDistance } from './geo';
+import type { LocationSample, PartnerSnapshot, StayRow, LocationRow } from './types';
+
+/** ---------- 权限 ---------- */
+
+export interface PermissionResult {
+  foreground: boolean;
+  background: boolean;
+  message?: string;
+}
+
+export async function requestLocationPermissions(): Promise<PermissionResult> {
+  const fg = await Location.requestForegroundPermissionsAsync();
+  if (fg.status !== 'granted') {
+    return { foreground: false, background: false, message: '需要定位权限才能共享位置' };
+  }
+
+  const bg = await Location.requestBackgroundPermissionsAsync();
+  if (bg.status === 'granted') {
+    return { foreground: true, background: true };
+  }
+
+  // Android 11+ / iOS 拒绝时，引导到系统设置开启「始终允许」
+  if (Platform.OS === 'android' || bg.canAskAgain === false) {
+    return {
+      foreground: true,
+      background: false,
+      message: '请在系统设置中把定位权限改为「始终允许」，这样关闭 APP 也能共享位置',
+    };
+  }
+  return { foreground: true, background: false, message: '后台定位未开启' };
+}
+
+export async function openAppSettings() {
+  await Linking.openSettings();
+}
+
+export async function isBackgroundPermissionGranted(): Promise<boolean> {
+  const bg = await Location.getBackgroundPermissionsAsync();
+  return bg.status === 'granted';
+}
+
+/** ---------- 前台定位 ---------- */
+
+let foregroundSub: Location.LocationSubscription | null = null;
+
+export async function startForegroundTracking(): Promise<void> {
+  if (foregroundSub) return;
+  const granted = await isBackgroundPermissionGranted();
+  if (!granted) {
+    const fg = await Location.getForegroundPermissionsAsync();
+    if (fg.status !== 'granted') return;
+  }
+  foregroundSub = await Location.watchPositionAsync(
+    {
+      accuracy: Location.Accuracy.Balanced,
+      timeInterval: FOREGROUND_INTERVAL_MS,
+      distanceInterval: LOCATION_ACCURACY / 2,
+    },
+    (loc) => {
+      void handleLocationUpdate(toSample(loc));
+    },
+  );
+}
+
+export function stopForegroundTracking(): void {
+  foregroundSub?.remove();
+  foregroundSub = null;
+}
+
+/** ---------- 后台定位任务 ---------- */
+
+TaskManager.defineTask(LOCATION_TASK_NAME, async ({ data, error }) => {
+  if (error) {
+    console.warn('[同行] 后台定位任务错误:', error.message);
+    return;
+  }
+  const locations = (data as { locations?: Location.LocationObject[] } | null)?.locations;
+  const loc = locations?.[locations.length - 1];
+  if (!loc) return;
+  await handleLocationUpdate(toSample(loc));
+});
+
+export async function startBackgroundTracking(): Promise<boolean> {
+  const isRunning = await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME);
+  if (isRunning) return true;
+  const granted = await isBackgroundPermissionGranted();
+  if (!granted) return false;
+
+  await Location.startLocationUpdatesAsync(LOCATION_TASK_NAME, {
+    accuracy: Location.Accuracy.Balanced,
+    timeInterval: LOCATION_INTERVAL_MS,
+    distanceInterval: LOCATION_ACCURACY,
+    showsBackgroundLocationIndicator: Platform.OS === 'ios',
+    foregroundService: {
+      notificationTitle: '同行正在后台共享位置',
+      notificationBody: '点击可打开 APP 查看伴侣位置',
+      notificationColor: '#FF5C8A',
+    },
+    pausesUpdatesAutomatically: false,
+  });
+  return true;
+}
+
+export async function stopBackgroundTracking(): Promise<void> {
+  const isRunning = await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME);
+  if (isRunning) await Location.stopLocationUpdatesAsync(LOCATION_TASK_NAME);
+}
+
+export async function isBackgroundTrackingActive(): Promise<boolean> {
+  return Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME);
+}
+
+/** 获取一次当前位置（用于首次进入地图） */
+export async function getOneShotLocation(): Promise<LocationSample | null> {
+  const fg = await Location.getForegroundPermissionsAsync();
+  if (fg.status !== 'granted') return null;
+  const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+  return toSample(loc);
+}
+
+function toSample(loc: Location.LocationObject): LocationSample {
+  return {
+    latitude: loc.coords.latitude,
+    longitude: loc.coords.longitude,
+    accuracy: loc.coords.accuracy,
+    altitude: loc.coords.altitude,
+    speed: loc.coords.speed,
+    batteryLevel: null, // expo-location 新版本不再提供电量，保留字段兼容数据结构
+    recordedAt: loc.timestamp,
+  };
+}
+
+/** ---------- 定位后的统一处理（前台/后台共用） ---------- */
+
+let handling = false;
+
+export async function handleLocationUpdate(sample: LocationSample): Promise<void> {
+  if (handling) return; // 防止并发重复写库
+  handling = true;
+  try {
+    await ensureSignedIn();
+    const settings = await loadSettings();
+
+    if (settings.shareMyLocation) {
+      await publishLocation(sample);
+      await processLocationSample(sample);
+    }
+
+    const partnerId = await getPartnerId();
+    if (!partnerId) {
+      handling = false;
+      return;
+    }
+
+    // 拉取伴侣最新位置和停留，刷新小组件与通知
+    const [loc, stay, meta, myLoc] = await Promise.all([
+      getLatestLocation(partnerId),
+      getCurrentStay(partnerId),
+      getPartnerMeta(),
+      getOneShotLocationSafe(),
+    ]);
+    if (!loc) {
+      handling = false;
+      return;
+    }
+
+    const snapshot = buildSnapshot(loc, stay, meta.name, meta.emoji, myLoc);
+    if (settings.desktopWidget || settings.lockScreenWidget) {
+      await publishSnapshotToWidgets(snapshot);
+    }
+    if (settings.persistentNotification) {
+      await showPersistentNotification(snapshot);
+    }
+  } catch (e) {
+    console.warn('[同行] 处理位置更新失败:', e);
+  } finally {
+    handling = false;
+  }
+}
+
+async function getOneShotLocationSafe(): Promise<LocationSample | null> {
+  try {
+    return await getOneShotLocation();
+  } catch {
+    return null;
+  }
+}
+
+function buildSnapshot(
+  loc: LocationRow,
+  stay: StayRow | null,
+  name: string,
+  emoji: string,
+  myLoc: LocationSample | null,
+): PartnerSnapshot {
+  const updatedAt = new Date(loc.recorded_at).getTime();
+  let staySeconds = 0;
+  let placeName: string | null = null;
+
+  if (stay?.is_current) {
+    staySeconds = Math.max(
+      stay.duration_seconds,
+      Math.floor((Date.now() - new Date(stay.started_at).getTime()) / 1000),
+    );
+    placeName = stay.place_name;
+  }
+
+  const distanceMeters =
+    myLoc && loc.latitude != null
+      ? haversineDistance(myLoc.latitude, myLoc.longitude, loc.latitude, loc.longitude)
+      : null;
+
+  return {
+    name,
+    avatarEmoji: emoji,
+    latitude: loc.latitude,
+    longitude: loc.longitude,
+    placeName,
+    staySeconds,
+    updatedAt,
+    distanceMeters,
+    batteryLevel: loc.battery_level,
+    isLive: Date.now() - updatedAt < 10 * 60_000,
+  };
+}
+
+/** 由页面主动调用：刷新一次伴侣快照（配对完成/进入首页时） */
+export async function refreshPartnerSnapshot(): Promise<PartnerSnapshot | null> {
+  const partnerId = await getPartnerId();
+  if (!partnerId) return null;
+  const [loc, stay, meta, myLoc] = await Promise.all([
+    getLatestLocation(partnerId),
+    getCurrentStay(partnerId),
+    getPartnerMeta(),
+    getOneShotLocationSafe(),
+  ]);
+  if (!loc) return null;
+  return buildSnapshot(loc, stay, meta.name, meta.emoji, myLoc);
+}
