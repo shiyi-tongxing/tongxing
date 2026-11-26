@@ -18,6 +18,7 @@ export default function RootLayout() {
         <Stack.Screen name="pair" />
         <Stack.Screen name="settings" />
         <Stack.Screen name="stays" />
+        <Stack.Screen name="account" />
       </Stack>
     </PartnerProvider>
   );
