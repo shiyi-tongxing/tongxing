@@ -23,7 +23,9 @@ jobs:
           echo "EXPO_PUBLIC_SUPABASE_ANON_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZyeHBtemFzaHp2dXpoYml6cXBoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU2ODY2OTgsImV4cCI6MjExMTI2MjY5OH0.e8RFdQcZuSTwhmZVatZBCcqTEciwmqTP-v5XXeU3yh8" >> $GITHUB_ENV
 
       - name: Install JS deps
-        run: npm ci
+        run: |
+          rm -f package-lock.json
+          npm install --legacy-peer-deps --registry=https://registry.npmjs.org/
 
       - name: Generate iOS native project
         run: npx expo prebuild -p ios --no-install
