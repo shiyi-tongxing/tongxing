@@ -142,6 +142,16 @@ export default function SettingsScreen() {
           <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
         </TouchableOpacity>
 
+        <Text style={styles.section}>账号</Text>
+        <TouchableOpacity style={styles.rowButton} onPress={() => router.push('/account')}>
+          <Ionicons name="person-circle-outline" size={20} color={theme.colors.primary} />
+          <View style={styles.rowButtonText}>
+            <Text style={styles.rowButtonTitle}>账号与数据</Text>
+            <Text style={styles.rowButtonSub}>绑定邮箱，卸载重装后数据不丢失</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
+        </TouchableOpacity>
+
         <Text style={styles.section}>我的资料</Text>
         <View style={styles.nameCard}>
           <Text style={styles.nameLabel}>TA 看到的名字</Text>
