@@ -15,6 +15,7 @@ import { usePartner } from '@/hooks/usePartner';
 import { theme } from '@/theme';
 import { PartnerMap } from '@/components/PartnerMap';
 import { StatusCard } from '@/components/StatusCard';
+import { DistanceCard } from '@/components/DistanceCard';
 import { isDemoMode } from '@/lib/demo';
 
 export default function HomeScreen() {
@@ -88,6 +89,7 @@ export default function HomeScreen() {
           <>
             <StatusCard snapshot={snapshot} onRefresh={refresh} />
             <PartnerMap snapshot={snapshot} />
+            <DistanceCard snapshot={snapshot} />
 
             <View style={styles.quickRow}>
               <TouchableOpacity style={styles.quickCard} onPress={() => router.push('/stays')}>
