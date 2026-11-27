@@ -18,6 +18,7 @@ import {
 import {
   isBackgroundPermissionGranted,
   isBackgroundTrackingActive,
+  publishCurrentLocationOnce,
   refreshPartnerSnapshot,
   requestLocationPermissions,
   startBackgroundTracking,
@@ -64,12 +65,20 @@ export function PartnerProvider({ children }: { children: React.ReactNode }) {
   const [tracking, setTracking] = useState(false);
   const unsubscribeRef = useRef<(() => void) | null>(null);
   const demoRef = useRef(isDemoMode());
+  const lastPublishRef = useRef(0);
 
   const refresh = useCallback(async () => {
     if (demoRef.current) {
       setSnapshot(makeDemoSnapshot());
       setStays(makeDemoStays());
       return;
+    }
+    // 每次刷新时顺带主动上报一次自己的位置（30 秒节流），
+    // 保证只要 APP 在前台，伴侣端就能看到我——即便后台定位权限没开。
+    const now = Date.now();
+    if (now - lastPublishRef.current > 30_000) {
+      lastPublishRef.current = now;
+      void publishCurrentLocationOnce();
     }
     const [snap, id] = await Promise.all([refreshPartnerSnapshot(), getPartnerId()]);
     setSnapshot(snap);
@@ -147,8 +156,12 @@ export function PartnerProvider({ children }: { children: React.ReactNode }) {
       if (!mounted) return;
       const granted = await isBackgroundPermissionGranted();
       if (mounted) setPermissionGranted(granted);
+      // 只要有定位权限（前台即可）就启动前台追踪并上报，
+      // 不再依赖后台权限——否则重装后只给「使用时允许」会完全不上报。
+      await startForegroundTracking();
+      // 主动上报一次，让伴侣立刻能看到当前位置
+      void publishCurrentLocationOnce();
       if (granted) {
-        await startForegroundTracking();
         const active = await isBackgroundTrackingActive();
         if (mounted) setTracking(active);
       }
