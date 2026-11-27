@@ -389,6 +389,51 @@ export async function deleteStay(stayId: number): Promise<void> {
   await supabase.from('stays').delete().eq('id', stayId);
 }
 
+/** ---------- 纪念日共享（一人设置，两人显示） ---------- */
+
+export interface CoupleAnniversaryData {
+  together: string | null;
+  items: unknown[];
+  updatedAt: string | null;
+}
+
+/** 从云端读取这对情侣共享的纪念日数据（未建表 / 未配对时返回 null） */
+export async function getCoupleAnniversaries(): Promise<CoupleAnniversaryData | null> {
+  try {
+    const { data, error } = await supabase.rpc('get_couple_anniversaries');
+    if (error) return null;
+    if (!data) return null;
+    const row = data as { together?: string | null; items?: unknown[]; updated_at?: string | null };
+    return {
+      together: row.together ?? null,
+      items: Array.isArray(row.items) ? row.items : [],
+      updatedAt: row.updated_at ?? null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** 把纪念日数据推送到云端（两人共享同一行） */
+export async function saveCoupleAnniversaries(
+  together: string | null,
+  items: unknown[],
+): Promise<boolean> {
+  try {
+    const { error } = await supabase.rpc('save_couple_anniversaries', {
+      p_together: together,
+      p_items: items,
+    });
+    if (error) {
+      console.warn('[同行] 纪念日云端同步失败:', error.message);
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** ---------- 实时订阅 ---------- */
 
 export interface PartnerEvents {
@@ -453,6 +498,23 @@ export function subscribePartner(partnerId: string, events: PartnerEvents): () =
     );
   }
 
+  channel.subscribe();
+  return () => {
+    supabase.removeChannel(channel).catch(() => {});
+  };
+}
+
+/**
+ * 订阅共享纪念日表的变化。RLS 保证只能收到「我或伴侣」那一行的事件，
+ * 因此不过滤也能安全使用；一端改动，另一端立即收到。
+ */
+export function subscribeCoupleAnniversaries(onChange: () => void): () => void {
+  const channel = supabase.channel('couple-anniversaries');
+  channel.on(
+    'postgres_changes',
+    { event: '*', schema: 'public', table: 'couple_anniversaries' },
+    () => onChange(),
+  );
   channel.subscribe();
   return () => {
     supabase.removeChannel(channel).catch(() => {});

@@ -1,14 +1,16 @@
 /**
- * 纪念日 & 倒计时（本地存储，双端一致）。
+ * 纪念日 & 倒计时（云端共享 + 本地缓存）。
  *
  * 设计：
  * - 每个纪念日 { id, title, emoji, date(YYYY-MM-DD), repeatYearly }
  * - 倒计时 = 目标日期 - 今天（正数=还有N天，负数=已过N天）
  * - repeatYearly=true 时，每年重复（如生日、在一起纪念日），自动算到下一次
- * - 预置一个「在一起天数」：从在一起日期到今天累计的天数
- * - 用 AsyncStorage 持久化，重装同 bundle id 数据保留
+ * - 数据存在 Supabase couple_anniversaries 表，一对情侣共享同一行：
+ *   「一个人设置，两个人一起显示」。AsyncStorage 仅作缓存 / 离线回退。
+ * - 每次本地改动自动推到云端；进入页面 / 收到实时订阅时从云端拉取覆盖本地。
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { getCoupleAnniversaries, saveCoupleAnniversaries, subscribeCoupleAnniversaries } from './supabase';
 
 const KEY = 'tongxing.anniversaries.v1';
 const TOGETHER_KEY = 'tongxing.togetherDate.v1';
@@ -73,9 +75,11 @@ export async function loadAnniversaries(): Promise<Anniversary[]> {
   }
 }
 
-/** 覆盖保存所有纪念日 */
+/** 覆盖保存所有纪念日（同时推送到云端共享） */
 export async function saveAnniversaries(list: Anniversary[]): Promise<void> {
   await AsyncStorage.setItem(KEY, JSON.stringify(list));
+  const together = await getTogetherDate();
+  void saveCoupleAnniversaries(together, list as unknown[]);
 }
 
 export async function addAnniversary(a: Omit<Anniversary, 'id'>): Promise<Anniversary[]> {
@@ -110,6 +114,8 @@ export async function getTogetherDate(): Promise<string | null> {
 
 export async function setTogetherDate(date: string): Promise<void> {
   await AsyncStorage.setItem(TOGETHER_KEY, date);
+  const list = await loadAnniversaries();
+  void saveCoupleAnniversaries(date, list as unknown[]);
 }
 
 /** 在一起已天数 */
@@ -152,4 +158,35 @@ export function nearestAnniversary(list: Anniversary[]): { item: Anniversary; re
   if (!valid.length) return null;
   valid.sort((x, y) => Math.abs(x.result.days) - Math.abs(y.result.days));
   return valid[0];
+}
+
+/** ---------- 云端共享（一人设置，两人显示） ---------- */
+
+/**
+ * 从云端拉取共享数据覆盖本地缓存。
+ * 返回 { together, list } 供 UI 直接刷新；云端不可用 / 未建表时返回 null（保持本地数据）。
+ */
+export async function syncFromCloud(): Promise<{
+  together: string | null;
+  list: Anniversary[];
+} | null> {
+  const remote = await getCoupleAnniversaries();
+  if (!remote) return null;
+  const list = (remote.items ?? []) as Anniversary[];
+  const together = remote.together;
+  // 覆盖本地缓存，作为离线回退
+  await AsyncStorage.setItem(KEY, JSON.stringify(list));
+  if (together) await AsyncStorage.setItem(TOGETHER_KEY, together);
+  else await AsyncStorage.removeItem(TOGETHER_KEY);
+  return { together, list };
+}
+
+/** 订阅云端变化：对方改动时自动拉取并回调最新数据 */
+export function subscribeRemote(onChange: (data: {
+  together: string | null;
+  list: Anniversary[];
+}) => void): () => void {
+  return subscribeCoupleAnniversaries(() => {
+    void syncFromCloud().then((data) => { if (data) onChange(data); });
+  });
 }

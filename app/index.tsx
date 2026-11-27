@@ -26,7 +26,7 @@ import { Platform } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import {
   loadAnniversaries, getTogetherDate, daysTogether, nearestAnniversary,
-  type Anniversary,
+  syncFromCloud, subscribeRemote, type Anniversary,
 } from '@/lib/anniversary';
 
 export default function HomeScreen() {
@@ -49,29 +49,38 @@ export default function HomeScreen() {
     }).catch(() => {});
   }, []);
 
-  React.useEffect(() => {
-    // 每次回到首页重新读纪念日（可能刚在纪念日页编辑过）
-    const load = async () => {
-      try {
-        const [together, list] = await Promise.all([getTogetherDate(), loadAnniversaries()]);
-        const d = daysTogether(together);
-        if (d !== null && d >= 0) {
-          setAnnivSummary(`我们已经在一起 ${d} 天`);
-          setAnnivEmoji('💕');
-          return;
-        }
-        const near = nearestAnniversary(list);
-        if (near) {
-          setAnnivSummary(`${near.item.title}${near.result.label}`);
-          setAnnivEmoji(near.item.emoji);
-          return;
-        }
-        setAnnivSummary(null);
-      } catch {
-        setAnnivSummary(null);
+  // 根据「在一起日期 / 纪念日列表」算出首页摘要文案
+  const computeAnniv = (together: string | null, list: Anniversary[]) => {
+    try {
+      const d = daysTogether(together);
+      if (d !== null && d >= 0) {
+        setAnnivSummary(`我们已经在一起 ${d} 天`);
+        setAnnivEmoji('💕');
+        return;
       }
-    };
-    void load();
+      const near = nearestAnniversary(list);
+      if (near) {
+        setAnnivSummary(`${near.item.title}${near.result.label}`);
+        setAnnivEmoji(near.item.emoji);
+        return;
+      }
+      setAnnivSummary(null);
+    } catch {
+      setAnnivSummary(null);
+    }
+  };
+
+  React.useEffect(() => {
+    // 每次回到首页：先读本地缓存秒开，再拉云端共享数据（一人设置两人显示）
+    void Promise.all([getTogetherDate(), loadAnniversaries()]).then(([together, list]) => {
+      computeAnniv(together, list);
+    }).catch(() => {});
+    void syncFromCloud().then((data) => {
+      if (data) computeAnniv(data.together, data.list);
+    }).catch(() => {});
+    // 对方改动时自动刷新首页摘要
+    const unsub = subscribeRemote((data) => computeAnniv(data.together, data.list));
+    return () => unsub();
   }, []);
 
   const handleMoodSent = () => {

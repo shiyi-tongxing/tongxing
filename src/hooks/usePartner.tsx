@@ -26,7 +26,7 @@ import {
   startForegroundTracking,
   stopForegroundTracking,
 } from '@/lib/location';
-import { getPartnerId, saveSession } from '@/lib/session';
+import { getPartnerId, saveSession, savePartnerMeta } from '@/lib/session';
 import { requestNotificationPermission } from '@/lib/notifications';
 import {
   isDemoMode, demoProfile, demoPartner, makeDemoSnapshot, makeDemoStays,
@@ -130,11 +130,18 @@ export function PartnerProvider({ children }: { children: React.ReactNode }) {
       await saveSession(me?.id ?? '', id);
       const p = await getPartnerProfile(id);
       setPartner(p);
+      // 把对方最新的名字 / 头像写入本地缓存，供小组件、灵动岛、离线使用
+      if (p?.display_name) void savePartnerMeta(p.display_name, p.avatar_emoji || '❤️');
       unsubscribeRef.current?.();
       unsubscribeRef.current = subscribePartner(id, {
         onStay: () => { void refresh(); },
         onLocation: () => { void refresh(); },
-        onProfile: (row) => setPartner(row),
+        // 对方在设置里改名字 / 头像后立即刷新快照，首页与小组件同步更新
+        onProfile: (row) => {
+          setPartner(row);
+          if (row?.display_name) void savePartnerMeta(row.display_name, row.avatar_emoji || '❤️');
+          void refresh();
+        },
       });
     } else {
       setPartner(null);

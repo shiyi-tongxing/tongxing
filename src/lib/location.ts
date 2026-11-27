@@ -16,9 +16,9 @@ import {
   LOCATION_INTERVAL_MS,
   LOCATION_TASK_NAME,
 } from './config';
-import { ensureSignedIn, getLatestLocation, getCurrentStay, publishLocation } from './supabase';
+import { ensureSignedIn, getLatestLocation, getCurrentStay, publishLocation, getPartnerProfile } from './supabase';
 import { loadSettings } from './settings';
-import { getPartnerId, getPartnerMeta } from './session';
+import { getPartnerId, getPartnerMeta, savePartnerMeta } from './session';
 import { processLocationSample } from './stayDetection';
 import { publishSnapshotToWidgets } from './widgetBridge';
 import { showPersistentNotification } from './notifications';
@@ -388,7 +388,7 @@ export async function handleLocationUpdate(sample: LocationSample): Promise<void
     const [loc, stay, meta, myLoc] = await Promise.all([
       getLatestLocation(partnerId),
       getCurrentStay(partnerId),
-      getPartnerMeta(),
+      getPartnerMetaFresh(partnerId),
       getOneShotLocationSafe(),
     ]);
     if (!loc) return;
@@ -414,6 +414,23 @@ async function getOneShotLocationSafe(): Promise<LocationSample | null> {
   } catch {
     return null;
   }
+}
+
+/**
+ * 取伴侣最新的名字 / 头像：优先查数据库（对方在设置里改完 display_name / avatar_emoji 会写这里），
+ * 成功则回写本地缓存供离线与小组件使用；查库失败才回退旧的本地缓存。
+ * 修复：过去只读本地缓存（默认 'TA'），导致对方改名后本机一直显示旧名字 / '我' / 'TA'。
+ */
+async function getPartnerMetaFresh(partnerId: string): Promise<{ name: string; emoji: string }> {
+  try {
+    const p = await getPartnerProfile(partnerId);
+    if (p?.display_name) {
+      const meta = { name: p.display_name, emoji: p.avatar_emoji || '❤️' };
+      void savePartnerMeta(meta.name, meta.emoji);
+      return meta;
+    }
+  } catch {}
+  return getPartnerMeta();
 }
 
 function buildSnapshot(
@@ -466,7 +483,7 @@ export async function refreshPartnerSnapshot(): Promise<PartnerSnapshot | null> 
   const [loc, stay, meta, myLoc] = await Promise.all([
     getLatestLocation(partnerId),
     getCurrentStay(partnerId),
-    getPartnerMeta(),
+    getPartnerMetaFresh(partnerId),
     getOneShotLocationSafe(),
   ]);
   if (!loc) return null;

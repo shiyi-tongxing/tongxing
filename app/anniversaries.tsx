@@ -9,7 +9,7 @@ import { theme } from '@/theme';
 import {
   loadAnniversaries, saveAnniversaries, addAnniversary, updateAnniversary, removeAnniversary,
   getTogetherDate, setTogetherDate, daysTogether, countdown, nearestAnniversary,
-  type Anniversary,
+  syncFromCloud, subscribeRemote, type Anniversary,
 } from '@/lib/anniversary';
 
 const EMOJIS = ['💕', '🎂', '🎁', '🌹', '🎉', '💐', '🍰', '❤️', '🥂', '🎈', '💍', '🌟', '☀️', '🌙', '🐻', '🐰'];
@@ -35,8 +35,20 @@ export default function AnniversariesScreen() {
   const [showAdd, setShowAdd] = useState(false);
 
   useEffect(() => {
+    // 先读本地缓存秒开，再从云端拉取共享数据覆盖（一人设置两人显示）
     loadAnniversaries().then(setList).catch(() => {});
     getTogetherDate().then(setTogether).catch(() => {});
+    void syncFromCloud().then((data) => {
+      if (!data) return;
+      setList(data.list);
+      setTogether(data.together);
+    }).catch(() => {});
+    // 对方改动时自动刷新
+    const unsub = subscribeRemote((data) => {
+      setList(data.list);
+      setTogether(data.together);
+    });
+    return () => unsub();
   }, []);
 
   const togetherDays = daysTogether(together);
@@ -179,7 +191,7 @@ export default function AnniversariesScreen() {
 
         <View style={styles.footNote}>
           <Ionicons name="information-circle-outline" size={15} color={theme.colors.textSub} />
-          <Text style={styles.footText}>纪念日保存在本机，双端各自设置即可。卸载重装（相同账号）数据会保留。</Text>
+          <Text style={styles.footText}>纪念日两人共享：任一方设置，另一方自动同步显示（需双方已配对并联网）。无网络时先用本机缓存，联网后自动同步。</Text>
         </View>
       </ScrollView>
 
