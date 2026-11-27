@@ -215,6 +215,23 @@ export async function getLatestLocation(userId: string): Promise<LocationRow | n
   return data as LocationRow | null;
 }
 
+/**
+ * 读取某人近 hours 小时的位置轨迹（按时间正序）。
+ * 用于「移动轨迹」页：地图连线 + 停留点列表。
+ * 数据库已有 idx_locations_user_time 索引，limit 防止一次拉太多。
+ */
+export async function getLocationTrail(userId: string, hours = 6): Promise<LocationRow[]> {
+  const since = new Date(Date.now() - hours * 3600_000).toISOString();
+  const { data } = await supabase
+    .from('locations')
+    .select('id,user_id,latitude,longitude,accuracy,battery_level,speed,recorded_at')
+    .eq('user_id', userId)
+    .gte('recorded_at', since)
+    .order('recorded_at', { ascending: true })
+    .limit(2000);
+  return (data as LocationRow[]) ?? [];
+}
+
 /** ---------- 停留记录 ---------- */
 
 export async function getCurrentStay(userId: string): Promise<StayRow | null> {

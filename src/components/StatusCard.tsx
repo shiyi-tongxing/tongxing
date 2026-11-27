@@ -3,6 +3,7 @@ import { StyleSheet, View, Text } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { theme } from '@/theme';
 import { formatClock, formatDistance, formatDuration } from '@/lib/geo';
+import { networkLabel } from '@/lib/types';
 import type { PartnerSnapshot } from '@/lib/types';
 
 interface Props {
@@ -58,6 +59,15 @@ export function StatusCard({ snapshot, onRefresh }: Props) {
           <Text style={styles.statLabel}>TA 的电量</Text>
           <Text style={styles.statValue}>{snapshot.batteryLevel != null ? `${snapshot.batteryLevel}%` : '—'}</Text>
         </View>
+      </View>
+
+      <View style={styles.networkRow}>
+        <Ionicons
+          name={snapshot.network === 'wifi' ? 'wifi-outline' : 'cellular-outline'}
+          size={14}
+          color={theme.colors.textSub}
+        />
+        <Text style={styles.networkText}>TA 的网络：{networkLabel(snapshot.network)}</Text>
       </View>
 
       <View style={styles.footer}>
@@ -117,6 +127,13 @@ const styles = StyleSheet.create({
   stat: { flex: 1, alignItems: 'center' },
   statLabel: { fontSize: theme.font.xs, color: theme.colors.textSub, marginTop: 4 },
   statValue: { fontSize: theme.font.md, fontWeight: '700', color: theme.colors.text, marginTop: 2 },
+  networkRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 12,
+    gap: 5,
+  },
+  networkText: { fontSize: theme.font.xs, color: theme.colors.textSub },
   footer: {
     flexDirection: 'row',
     justifyContent: 'space-between',

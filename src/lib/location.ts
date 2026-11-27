@@ -1,5 +1,7 @@
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
+import * as Battery from 'expo-battery';
+import * as Network from 'expo-network';
 import { Linking, Platform } from 'react-native';
 import {
   FOREGROUND_INTERVAL_MS,
@@ -14,7 +16,8 @@ import { processLocationSample } from './stayDetection';
 import { publishSnapshotToWidgets } from './widgetBridge';
 import { showPersistentNotification } from './notifications';
 import { haversineDistance } from './geo';
-import type { LocationSample, PartnerSnapshot, StayRow, LocationRow } from './types';
+import type { LocationSample, PartnerSnapshot, StayRow, LocationRow, NetworkKind } from './types';
+import { encodeNetworkSpeed, decodeNetworkSpeed } from './types';
 
 /** ---------- 权限 ---------- */
 
@@ -81,7 +84,7 @@ export async function startForegroundTracking(): Promise<void> {
       distanceInterval: LOCATION_ACCURACY / 2,
     },
     (loc) => {
-      void handleLocationUpdate(toSample(loc));
+      void toSample(loc).then(handleLocationUpdate);
     },
   );
 }
@@ -101,7 +104,7 @@ TaskManager.defineTask(LOCATION_TASK_NAME, async ({ data, error }) => {
   const locations = (data as { locations?: Location.LocationObject[] } | null)?.locations;
   const loc = locations?.[locations.length - 1];
   if (!loc) return;
-  await handleLocationUpdate(toSample(loc));
+  await handleLocationUpdate(await toSample(loc));
 });
 
 export async function startBackgroundTracking(): Promise<boolean> {
@@ -150,11 +153,11 @@ export async function getOneShotLocation(): Promise<LocationSample | null> {
   if (fg.status !== 'granted') return null;
   try {
     const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Highest });
-    return toSample(loc);
+    return await toSample(loc);
   } catch {
     // Highest 在室内偶尔取不到，退一步用 Balanced，总比没有强
     const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-    return toSample(loc);
+    return await toSample(loc);
   }
 }
 
@@ -202,20 +205,47 @@ export async function publishCurrentLocationOnce(): Promise<void> {
     // 用最高精度取一次当前位置，改善对方看到的位置误差
     const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Highest });
     // 直接写库，不走 handling 锁，保证一定发出去
-    await publishMyLocation(toSample(loc));
+    await publishMyLocation(await toSample(loc));
   } catch (e) {
     console.warn('[同行] 主动上报位置失败:', e);
   }
 }
 
-function toSample(loc: Location.LocationObject): LocationSample {
+/**
+ * 采集电量 + 网络类型。失败不影响定位上报，全部安全降级。
+ * getBatteryLevelAsync 返回 0~1，转成 0~100 整数。
+ */
+async function collectDeviceState(): Promise<{ battery: number | null; network: NetworkKind | null }> {
+  const [batteryResult, networkResult] = await Promise.allSettled([
+    Battery.getBatteryLevelAsync(),
+    Network.getNetworkStateAsync(),
+  ]);
+  let battery: number | null = null;
+  if (batteryResult.status === 'fulfilled' && Number.isFinite(batteryResult.value)) {
+    battery = Math.round(batteryResult.value * 100);
+  }
+  let network: NetworkKind | null = null;
+  if (networkResult.status === 'fulfilled') {
+    const t = networkResult.value.type;
+    if (t === Network.NetworkStateType.WIFI) network = 'wifi';
+    else if (t === Network.NetworkStateType.CELLULAR) network = 'cellular';
+    else if (t === Network.NetworkStateType.ETHERNET) network = 'ethernet';
+    else network = 'unknown';
+  }
+  return { battery, network };
+}
+
+async function toSample(loc: Location.LocationObject): Promise<LocationSample> {
+  const { battery, network } = await collectDeviceState();
   return {
     latitude: loc.coords.latitude,
     longitude: loc.coords.longitude,
     accuracy: loc.coords.accuracy,
     altitude: loc.coords.altitude,
-    speed: loc.coords.speed,
-    batteryLevel: null, // expo-location 新版本不再提供电量，保留字段兼容数据结构
+    // speed 字段用于编码网络类型（情侣场景不展示真实速度），电量走 batteryLevel
+    speed: network ? encodeNetworkSpeed(network) : null,
+    batteryLevel: battery,
+    network,
     recordedAt: loc.timestamp,
   };
 }
@@ -302,6 +332,7 @@ function buildSnapshot(
     updatedAt,
     distanceMeters,
     batteryLevel: loc.battery_level,
+    network: decodeNetworkSpeed(loc.speed),
     isLive: Date.now() - updatedAt < 10 * 60_000,
   };
 }

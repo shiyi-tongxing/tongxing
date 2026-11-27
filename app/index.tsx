@@ -117,13 +117,17 @@ export default function HomeScreen() {
                 <Ionicons name="time-outline" size={22} color={theme.colors.primary} />
                 <Text style={styles.quickText}>停留记录</Text>
               </TouchableOpacity>
+              <TouchableOpacity style={styles.quickCard} onPress={() => router.push('/trail')}>
+                <Ionicons name="analytics-outline" size={22} color={theme.colors.green} />
+                <Text style={styles.quickText}>移动轨迹</Text>
+              </TouchableOpacity>
               <TouchableOpacity style={styles.quickCard} onPress={() => router.push('/pair')}>
                 <Ionicons name="key-outline" size={22} color={theme.colors.orange} />
                 <Text style={styles.quickText}>邀请码</Text>
               </TouchableOpacity>
               <TouchableOpacity style={styles.quickCard} onPress={() => router.push('/settings')}>
                 <Ionicons name="options-outline" size={22} color={theme.colors.blue} />
-                <Text style={styles.quickText}>查看设置</Text>
+                <Text style={styles.quickText}>设置</Text>
               </TouchableOpacity>
             </View>
 
