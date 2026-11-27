@@ -17,6 +17,8 @@ import { PartnerMap } from '@/components/PartnerMap';
 import { StatusCard } from '@/components/StatusCard';
 import { DistanceCard } from '@/components/DistanceCard';
 import { isDemoMode } from '@/lib/demo';
+import { runDiagnose } from '@/lib/diagnose';
+import * as Clipboard from 'expo-clipboard';
 
 export default function HomeScreen() {
   const {
@@ -24,6 +26,25 @@ export default function HomeScreen() {
     permissionGranted, tracking, refresh, enableTracking,
   } = usePartner();
   const [enabling, setEnabling] = useState(false);
+  const [diagnosing, setDiagnosing] = useState(false);
+
+  const handleDiagnose = async () => {
+    setDiagnosing(true);
+    try {
+      if (isDemoMode()) {
+        Alert.alert('诊断', '演示模式无需诊断');
+        return;
+      }
+      const d = await runDiagnose();
+      const text = '【同行诊断】\n' + d.lines.join('\n');
+      await Clipboard.setStringAsync(text).catch(() => {});
+      Alert.alert('诊断结果（已复制）', text);
+    } catch (e: any) {
+      Alert.alert('诊断失败', e.message ?? '未知错误');
+    } finally {
+      setDiagnosing(false);
+    }
+  };
 
   const handleEnable = async () => {
     setEnabling(true);
@@ -133,8 +154,16 @@ export default function HomeScreen() {
                 桌面小组件 / 锁屏 / 通知栏 的显示方式可在「设置」中单独开关
               </Text>
             </View>
+
           </>
         )}
+
+        <TouchableOpacity style={styles.diagnoseBtn} onPress={handleDiagnose} disabled={diagnosing}>
+          <Ionicons name="bug-outline" size={15} color={theme.colors.textSub} />
+          <Text style={styles.diagnoseBtnText}>
+            {diagnosing ? '诊断中…' : '看不到对方位置？点此诊断并复制结果'}
+          </Text>
+        </TouchableOpacity>
       </ScrollView>
     </SafeAreaView>
   );
@@ -248,4 +277,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
   },
   widgetHintText: { fontSize: 11, color: theme.colors.textSub, marginLeft: 6, textAlign: 'center' },
+  diagnoseBtn: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    marginHorizontal: 16, marginTop: 20, paddingVertical: 12,
+    borderWidth: 1, borderColor: theme.colors.border, borderRadius: theme.radius.md, gap: 6,
+  },
+  diagnoseBtnText: { fontSize: theme.font.xs, color: theme.colors.textSub },
 });
