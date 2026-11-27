@@ -448,59 +448,77 @@ export interface PartnerEvents {
  * 但我这个 App 不会自动知道 → 界面卡在「未绑定」。订阅自己资料即可实时感知。
  */
 export function subscribeMyProfile(userId: string, onProfile: (row: Profile) => void): () => void {
-  const channel = supabase.channel(`my-profile-${userId}`);
-  channel.on(
-    'postgres_changes',
-    { event: 'UPDATE', schema: 'public', table: 'profiles', filter: `id=eq.${userId}` },
-    (payload: RealtimePostgresChangesPayload<Record<string, unknown>>) => {
-      onProfile(payload.new as Profile);
-    },
-  );
-  channel.subscribe();
+  // 唯一 topic：同名 channel 在移除是异步的情况下会被复用，
+  // 对已 subscribe 的 channel 再 .on() 会抛 "cannot add callbacks after subscribe()"
+  const topic = `my-profile-${userId}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  let channel: ReturnType<typeof supabase.channel> | null = null;
+  try {
+    channel = supabase.channel(topic);
+    channel.on(
+      'postgres_changes',
+      { event: 'UPDATE', schema: 'public', table: 'profiles', filter: `id=eq.${userId}` },
+      (payload: RealtimePostgresChangesPayload<Record<string, unknown>>) => {
+        try { onProfile(payload.new as Profile); } catch {}
+      },
+    );
+    channel.subscribe();
+  } catch (e) {
+    console.warn('[同行] 订阅自己资料失败:', e);
+  }
   return () => {
-    supabase.removeChannel(channel).catch(() => {});
+    if (channel) { try { void supabase.removeChannel(channel); } catch {} }
   };
 }
 
 /** 订阅伴侣的位置/停留/资料变化，返回取消订阅函数 */
 export function subscribePartner(partnerId: string, events: PartnerEvents): () => void {
-  const channel = supabase.channel(`partner-${partnerId}`);
+  const topic = `partner-${partnerId}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  let channel: ReturnType<typeof supabase.channel> | null = null;
+  try {
+    channel = supabase.channel(topic);
 
-  if (events.onLocation) {
-    channel.on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'locations', filter: `user_id=eq.${partnerId}` },
-      (payload: RealtimePostgresChangesPayload<Record<string, unknown>>) => {
-        const row = (payload.new ?? payload.old) as LocationRow;
-        if (row?.latitude != null) events.onLocation?.(row);
-      },
-    );
+    if (events.onLocation) {
+      channel.on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'locations', filter: `user_id=eq.${partnerId}` },
+        (payload: RealtimePostgresChangesPayload<Record<string, unknown>>) => {
+          try {
+            const row = (payload.new ?? payload.old) as LocationRow;
+            if (row?.latitude != null) events.onLocation?.(row);
+          } catch {}
+        },
+      );
+    }
+
+    if (events.onStay) {
+      channel.on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'stays', filter: `user_id=eq.${partnerId}` },
+        (payload: RealtimePostgresChangesPayload<Record<string, unknown>>) => {
+          try {
+            const row = (payload.new ?? payload.old) as StayRow;
+            if (row?.id != null) events.onStay?.(row);
+          } catch {}
+        },
+      );
+    }
+
+    if (events.onProfile) {
+      channel.on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'profiles', filter: `id=eq.${partnerId}` },
+        (payload: RealtimePostgresChangesPayload<Record<string, unknown>>) => {
+          try { events.onProfile?.(payload.new as Profile); } catch {}
+        },
+      );
+    }
+
+    channel.subscribe();
+  } catch (e) {
+    console.warn('[同行] 订阅伴侣数据失败:', e);
   }
-
-  if (events.onStay) {
-    channel.on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'stays', filter: `user_id=eq.${partnerId}` },
-      (payload: RealtimePostgresChangesPayload<Record<string, unknown>>) => {
-        const row = (payload.new ?? payload.old) as StayRow;
-        if (row?.id != null) events.onStay?.(row);
-      },
-    );
-  }
-
-  if (events.onProfile) {
-    channel.on(
-      'postgres_changes',
-      { event: 'UPDATE', schema: 'public', table: 'profiles', filter: `id=eq.${partnerId}` },
-      (payload: RealtimePostgresChangesPayload<Record<string, unknown>>) => {
-        events.onProfile?.(payload.new as Profile);
-      },
-    );
-  }
-
-  channel.subscribe();
   return () => {
-    supabase.removeChannel(channel).catch(() => {});
+    if (channel) { try { void supabase.removeChannel(channel); } catch {} }
   };
 }
 
@@ -509,14 +527,22 @@ export function subscribePartner(partnerId: string, events: PartnerEvents): () =
  * 因此不过滤也能安全使用；一端改动，另一端立即收到。
  */
 export function subscribeCoupleAnniversaries(onChange: () => void): () => void {
-  const channel = supabase.channel('couple-anniversaries');
-  channel.on(
-    'postgres_changes',
-    { event: '*', schema: 'public', table: 'couple_anniversaries' },
-    () => onChange(),
-  );
-  channel.subscribe();
+  // 唯一 topic：首页和纪念日页会各自订阅，固定名字在异步移除时会被复用，
+  // 导致对已 subscribe 的 channel 再注册回调而抛错（页面直接进错误页）。
+  const topic = `couple-anniversaries-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  let channel: ReturnType<typeof supabase.channel> | null = null;
+  try {
+    channel = supabase.channel(topic);
+    channel.on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'couple_anniversaries' },
+      () => { try { onChange(); } catch {} },
+    );
+    channel.subscribe();
+  } catch (e) {
+    console.warn('[同行] 订阅纪念日失败:', e);
+  }
   return () => {
-    supabase.removeChannel(channel).catch(() => {});
+    if (channel) { try { void supabase.removeChannel(channel); } catch {} }
   };
 }
