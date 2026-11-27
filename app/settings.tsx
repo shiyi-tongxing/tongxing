@@ -18,8 +18,9 @@ import { usePartner } from '@/hooks/usePartner';
 import { patchSettings } from '@/lib/settings';
 import { updateMyProfile, unpair } from '@/lib/supabase';
 import { clearPartnerSession } from '@/lib/session';
-import { clearWidgetData, isNativeWidgetAvailable } from '@/lib/widgetBridge';
+import { clearWidgetData } from '@/lib/widgetBridge';
 import { requestNotificationPermission } from '@/lib/notifications';
+import { isLiveActivityAvailable, syncLiveActivity } from '@/lib/liveActivity';
 
 export default function SettingsScreen() {
   const {
@@ -28,7 +29,7 @@ export default function SettingsScreen() {
   const [saving, setSaving] = useState(false);
   const [nameDraft, setNameDraft] = useState<string | null>(null);
   const [savingAvatar, setSavingAvatar] = useState(false);
-  const nativeWidget = isNativeWidgetAvailable();
+  const liveActivityAvailable = isLiveActivityAvailable();
 
   // 需求5：头像 emoji 可选，保存到 profiles，对方能看到
   const AVATARS = ['❤️', '😊', '🥰', '😍', '🐻', '🐰', '🐱', '🐶', '🌸', '🌙', '⭐', '🍀', '🔥', '💕', '🦊', '🐼'];
@@ -99,35 +100,24 @@ export default function SettingsScreen() {
         </View>
 
         <Text style={styles.section}>不打开 APP 查看对方</Text>
-        <SettingSwitch
-          icon="grid-outline"
-          title="手机桌面小组件"
-          desc="在主屏幕添加小组件，抬眼就能看到 TA 在哪、停留了多久"
-          value={settings.desktopWidget}
-          onChange={(v) => toggle('desktopWidget', v)}
-        />
-        <SettingSwitch
-          icon="lock-closed-outline"
-          title="锁屏界面显示"
-          desc="iPhone 需 iOS 16+ 添加锁屏小组件；安卓部分机型支持"
-          value={settings.lockScreenWidget}
-          onChange={(v) => toggle('lockScreenWidget', v)}
-        />
-        <SettingSwitch
-          icon="notifications-outline"
-          title="通知栏常驻"
-          desc="在通知栏固定显示 TA 的位置（iOS 系统限制，以小组件为主）"
-          value={settings.persistentNotification}
-          onChange={(v) => toggle('persistentNotification', v)}
-        />
+        <View style={styles.infoCard}>
+          <Ionicons name="sparkles-outline" size={18} color={theme.colors.primary} />
+          <Text style={styles.infoText}>
+            桌面小组件、锁屏显示、通知栏常驻已默认开启，无需设置，抬眼就能看到 TA 在哪、停留了多久。
+          </Text>
+        </View>
 
-        {!nativeWidget && (
-          <View style={styles.warning}>
-            <Ionicons name="information-circle-outline" size={18} color={theme.colors.orange} />
-            <Text style={styles.warningText}>
-              当前为 JS 版本，原生小组件尚未接入。按 README 完成原生模块接入后，小组件才会出现在桌面。
-            </Text>
-          </View>
+        {liveActivityAvailable && (
+          <SettingSwitch
+            icon="radio-outline"
+            title="灵动岛显示"
+            desc="在 iPhone 灵动岛 / 锁屏实时显示 TA 的位置与状态，点按可展开详情"
+            value={settings.dynamicIsland}
+            onChange={async (v) => {
+              await toggle('dynamicIsland', v);
+              await syncLiveActivity(v);
+            }}
+          />
         )}
 
         <Text style={styles.section}>位置与隐私</Text>
@@ -248,12 +238,12 @@ const styles = StyleSheet.create({
   back: { width: 44, alignItems: 'center' },
   title: { fontSize: theme.font.lg, fontWeight: '700', color: theme.colors.text },
   section: { fontSize: theme.font.sm, fontWeight: '700', color: theme.colors.primary, marginHorizontal: 18, marginTop: 20, marginBottom: 8 },
-  warning: {
+  infoCard: {
     flexDirection: 'row', alignItems: 'flex-start',
-    backgroundColor: '#FFF6E8', borderRadius: theme.radius.md,
+    backgroundColor: theme.colors.primaryLight, borderRadius: theme.radius.md,
     padding: 12, marginHorizontal: 16, marginBottom: 6,
   },
-  warningText: { flex: 1, marginLeft: 8, fontSize: 11, color: '#A96B20', lineHeight: 17 },
+  infoText: { flex: 1, marginLeft: 8, fontSize: 11, color: theme.colors.primary, lineHeight: 17 },
   rowButton: {
     flexDirection: 'row', alignItems: 'center',
     backgroundColor: theme.colors.card, borderRadius: theme.radius.md,

@@ -25,6 +25,7 @@ import { showPersistentNotification } from './notifications';
 import { haversineDistance } from './geo';
 import { getMyMood } from './mood';
 import { checkAllAlerts } from './alerts';
+import { syncLiveActivityFromSnapshot } from './liveActivity';
 import type { LocationSample, PartnerSnapshot, StayRow, LocationRow, NetworkKind } from './types';
 import { encodeNetworkMood, decodeSpeed } from './types';
 
@@ -393,12 +394,11 @@ export async function handleLocationUpdate(sample: LocationSample): Promise<void
     if (!loc) return;
 
     const snapshot = buildSnapshot(loc, stay, meta.name, meta.emoji, myLoc);
-    if (settings.desktopWidget || settings.lockScreenWidget) {
-      await publishSnapshotToWidgets(snapshot);
-    }
-    if (settings.persistentNotification) {
-      await showPersistentNotification(snapshot);
-    }
+    // 桌面小组件 / 锁屏 / 通知栏默认开启：不再受历史开关值影响
+    await publishSnapshotToWidgets(snapshot);
+    await showPersistentNotification(snapshot);
+    // 同步更新 iOS 灵动岛（Live Activity），内部按设置开关与可用性判定
+    void syncLiveActivityFromSnapshot(snapshot, settings);
     // 提醒检测（失联/低电量/SOS/围栏），内部自行去重，不阻塞主流程
     void checkAllAlerts(snapshot);
   } catch (e) {

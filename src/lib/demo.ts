@@ -1,7 +1,8 @@
 import type { PartnerSnapshot, Profile, StayRow } from './types';
 import { loadSettings } from './settings';
 import { publishSnapshotToWidgets, syncNativeNotification } from './widgetBridge';
-import { showPersistentNotification, clearPersistentNotification } from './notifications';
+import { showPersistentNotification } from './notifications';
+import { syncLiveActivityFromSnapshot } from './liveActivity';
 
 /** 未配置 Supabase 时进入演示模式：用模拟伴侣数据展示完整界面、小组件与通知 */
 export function isDemoMode(): boolean {
@@ -96,15 +97,12 @@ export async function startDemoMode(onTick: (snapshot: PartnerSnapshot) => void)
     const snap = makeDemoSnapshot();
     try { onTick(snap); } catch {}
     const settings = await loadSettings();
-    if (settings.desktopWidget || settings.lockScreenWidget) {
-      await publishSnapshotToWidgets(snap);
-    }
-    if (settings.persistentNotification) {
-      await showPersistentNotification(snap);
-    } else {
-      await clearPersistentNotification().catch(() => {});
-    }
-    await syncNativeNotification(settings.persistentNotification, snap);
+    // 桌面小组件 / 锁屏 / 通知栏默认开启
+    await publishSnapshotToWidgets(snap);
+    await showPersistentNotification(snap);
+    await syncNativeNotification(true, snap);
+    // iOS 灵动岛（演示模式同样展示）
+    void syncLiveActivityFromSnapshot(snap, settings);
   };
 
   await tick();

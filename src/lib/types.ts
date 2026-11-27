@@ -173,6 +173,7 @@ export interface DisplaySettings {
   enableGeocode: boolean;
   myName: string;
   myEmoji: string;
+  dynamicIsland: boolean;     // iOS 灵动岛 / 锁屏实时活动显示
   // 提醒开关
   alertOnStale: boolean;      // 失联提醒
   alertOnLowBattery: boolean; // 低电量提醒
@@ -187,6 +188,7 @@ export const DEFAULT_SETTINGS: DisplaySettings = {
   persistentNotification: true,
   shareMyLocation: true,
   enableGeocode: true,
+  dynamicIsland: true,
   myName: '我',
   myEmoji: '❤️',
   alertOnStale: true,

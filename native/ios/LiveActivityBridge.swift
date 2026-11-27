@@ -1,0 +1,113 @@
+import Foundation
+import ActivityKit
+
+/// 供 React Native 调用的灵动岛（Live Activity）桥接实现。
+/// JS 侧把伴侣快照序列化为 JSON 字符串传入，这里解析并启动 / 更新 / 结束实时活动。
+@objc(LiveActivityBridge)
+class LiveActivityBridge: NSObject {
+  static let shared = LiveActivityBridge()
+
+  /// 系统是否允许实时活动（用户在设置里可能关闭）
+  @objc func areActivitiesEnabled(_ resolve: @escaping RCTPromiseResolveBlock,
+                                  rejecter reject: @escaping RCTPromiseRejectBlock) {
+    if #available(iOS 16.1, *) {
+      resolve(ActivityAuthorizationInfo().areActivitiesEnabled)
+    } else {
+      resolve(false)
+    }
+  }
+
+  /// 当前是否有正在运行的灵动岛活动
+  @objc func isActive(_ resolve: @escaping RCTPromiseResolveBlock,
+                      rejecter reject: @escaping RCTPromiseRejectBlock) {
+    if #available(iOS 16.1, *) {
+      resolve(!Activity<IslandAttributes>.activities.isEmpty)
+    } else {
+      resolve(false)
+    }
+  }
+
+  /// 启动或更新灵动岛。payload 为 JSON 字符串。
+  @objc func startOrUpdate(_ payload: String,
+                           resolver resolve: @escaping RCTPromiseResolveBlock,
+                           rejecter reject: @escaping RCTPromiseRejectBlock) {
+    guard #available(iOS 16.1, *) else {
+      resolve(false)
+      return
+    }
+    guard let data = payload.data(using: .utf8),
+          let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+      resolve(false)
+      return
+    }
+    guard let state = Self.parseState(obj) else {
+      resolve(false)
+      return
+    }
+    let pairId = (obj["pairId"] as? String) ?? "default"
+
+    let attributes = IslandAttributes(pairId: pairId)
+
+    if let existing = Activity<IslandAttributes>.activities.first {
+      // 已存在 -> 更新，避免重复启动多个
+      Task {
+        await existing.update(using: state)
+        resolve(true)
+      }
+    } else {
+      do {
+        let activity = try Activity<IslandAttributes>.request(
+          attributes: attributes,
+          contentState: state,
+          pushType: nil   // 免费侧载无 APNs，不用推送；由 App 前台刷新时更新
+        )
+        _ = activity
+        resolve(true)
+      } catch {
+        reject("LA_START_FAILED", error.localizedDescription, error)
+      }
+    }
+  }
+
+  /// 结束所有灵动岛活动
+  @objc func end(_ resolve: @escaping RCTPromiseResolveBlock,
+                 rejecter reject: @escaping RCTPromiseRejectBlock) {
+    guard #available(iOS 16.1, *) else {
+      resolve(true)
+      return
+    }
+    Task {
+      for activity in Activity<IslandAttributes>.activities {
+        await activity.end(dismissalPolicy: .immediate)
+      }
+      resolve(true)
+    }
+  }
+
+  /// 把 JS 传入的字典解析为 ContentState
+  private static func parseState(_ obj: [String: Any]) -> IslandAttributes.ContentState? {
+    let name = (obj["partnerName"] as? String) ?? "TA"
+    let emoji = (obj["partnerEmoji"] as? String) ?? "❤️"
+    let place = (obj["placeText"] as? String) ?? "位置未知"
+    let distance = (obj["distanceText"] as? String) ?? ""
+    let stay = (obj["stayText"] as? String) ?? ""
+    let moodEmoji = (obj["moodEmoji"] as? String) ?? ""
+    let moodText = (obj["moodText"] as? String) ?? ""
+    let battery = (obj["batteryText"] as? String) ?? ""
+    let time = (obj["timeText"] as? String) ?? ""
+    let live = (obj["isLive"] as? Bool) ?? true
+
+    return IslandAttributes.ContentState(
+      partnerName: name,
+      partnerEmoji: emoji,
+      placeText: place,
+      distanceText: distance,
+      stayText: stay,
+      moodEmoji: moodEmoji,
+      moodText: moodText,
+      batteryText: battery,
+      timeText: time,
+      isLive: live
+    )
+  }
+}

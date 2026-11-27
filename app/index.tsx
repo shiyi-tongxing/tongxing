@@ -256,7 +256,9 @@ export default function HomeScreen() {
             <View style={styles.widgetHint}>
               <Ionicons name="sparkles-outline" size={16} color={theme.colors.primary} />
               <Text style={styles.widgetHintText}>
-                桌面小组件 / 锁屏 / 通知栏 的显示方式可在「设置」中单独开关
+                {Platform.OS === 'ios'
+                  ? '桌面小组件 / 锁屏 / 通知栏已默认开启，iPhone 灵动岛可在「设置」中开关'
+                  : '桌面小组件 / 锁屏 / 通知栏显示已默认开启'}
               </Text>
             </View>
 
