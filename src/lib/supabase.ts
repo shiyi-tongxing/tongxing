@@ -1,4 +1,5 @@
 import 'react-native-url-polyfill/auto';
+import * as ExpoLocation from 'expo-location';
 import * as SecureStore from 'expo-secure-store';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient, type RealtimePostgresChangesPayload } from '@supabase/supabase-js';
@@ -202,6 +203,48 @@ export async function publishLocation(sample: LocationSample): Promise<PublishRe
     return { ok: false, error: `${error.message}（身份来源 ${idSource}）`, userId };
   }
   return { ok: true, userId };
+}
+
+/**
+ * 纯写库自检：用当前定位（或传入的兜底坐标）直接插入一条 locations，
+ * 不经过任何节流/开关/锁，专门给诊断面板区分「定位问题」还是「写库问题」。
+ */
+export async function probeWriteLocation(): Promise<{ ok: boolean; error?: string; coords?: string }> {
+  const uid = await getMyUserId();
+  if (!uid) return { ok: false, error: '未登录' };
+  let lat: number | null = null;
+  let lng: number | null = null;
+  try {
+    for (const acc of [ExpoLocation.LocationAccuracy.Highest, ExpoLocation.LocationAccuracy.Balanced, ExpoLocation.LocationAccuracy.Low]) {
+      try {
+        const loc = await ExpoLocation.getCurrentPositionAsync({ accuracy: acc });
+        if (loc?.coords && Number.isFinite(loc.coords.latitude)) {
+          lat = loc.coords.latitude; lng = loc.coords.longitude; break;
+        }
+      } catch {}
+    }
+    if (lat == null || lng == null) {
+      const cached = await ExpoLocation.getLastKnownPositionAsync({ maxAge: 10 * 60_000 });
+      if (cached) { lat = cached.coords.latitude; lng = cached.coords.longitude; }
+    }
+  } catch (e) {
+    return { ok: false, error: '取定位失败：' + (e instanceof Error ? e.message : String(e)) };
+  }
+  if (lat == null || lng == null) {
+    // 连定位都拿不到时，用一个明显的测试坐标验证「纯写入」通不通
+    lat = 0; lng = 0;
+  }
+  const payload = {
+    user_id: uid,
+    latitude: lat,
+    longitude: lng,
+    accuracy: 5,
+    speed: 0,
+    recorded_at: new Date().toISOString(),
+  };
+  const { error } = await supabase.from('locations').insert(payload);
+  if (error) return { ok: false, error: error.message, coords: `${lat},${lng}` };
+  return { ok: true, coords: `${lat},${lng}` };
 }
 
 export async function getLatestLocation(userId: string): Promise<LocationRow | null> {

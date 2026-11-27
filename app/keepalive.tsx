@@ -1,0 +1,293 @@
+import React, { useState } from 'react';
+import {
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  View,
+  Text,
+  TouchableOpacity,
+  Linking,
+  Alert,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { router } from 'expo-router';
+import * as Clipboard from 'expo-clipboard';
+import { theme } from '@/theme';
+import { usePartner } from '@/hooks/usePartner';
+import { detectDeviceFamily, deviceModelLabel } from '@/lib/device';
+
+type Step = {
+  no: number;
+  title: string;
+  desc: string;
+  path: string;
+  icon: keyof typeof Ionicons.glyphMap;
+};
+
+/** 荣耀 / 华为 MagicOS 专属保活步骤（官方支持文档 + 实测有效） */
+const HONOR_STEPS: Step[] = [
+  {
+    no: 1,
+    title: '位置权限改成「始终允许」',
+    desc: '只给「使用时允许」锁屏后就不上报了。必须选始终允许，并打开高精度。',
+    path: '设置 → 应用 → 应用管理 → 同行 → 权限 → 位置 → 始终允许；再回 设置 → 位置信息 → 定位模式 → 高精度',
+    icon: 'locate-outline',
+  },
+  {
+    no: 2,
+    title: '关掉电池优化（关键）',
+    desc: '华为/荣耀会把优化内的应用后台冻结。设为「不允许」后系统就不再杀它。',
+    path: '设置 → 搜索「电池优化」→ 左上角小三角选「所有应用」→ 找到「同行」→ 选「不允许」',
+    icon: 'battery-charging-outline',
+  },
+  {
+    no: 3,
+    title: '手动允许后台活动（关键）',
+    desc: '关闭自动管理，手动把三个开关全部打开：自启动、关联启动、后台活动。',
+    path: '设置 → 应用 → 应用启动管理 → 关掉「同行」的自动管理 → 弹窗里勾上 允许自启动 + 允许关联启动 + 允许后台活动 → 确定',
+    icon: 'rocket-outline',
+  },
+  {
+    no: 4,
+    title: '多任务卡片加锁',
+    desc: '从底部上滑进入多任务界面，把「同行」卡片下拉加一把锁，防一键清理。',
+    path: '打开「同行」→ 从屏幕底部上滑停留进入多任务 → 按住「同行」卡片下拉 → 出现小锁图标即加锁成功',
+    icon: 'lock-closed-outline',
+  },
+  {
+    no: 5,
+    title: '关掉省电 / 低电量模式',
+    desc: '省电模式会直接掐断所有后台定位。电量低也别开这个模式。',
+    path: '设置 → 电池 → 关闭「低电量模式 / 省电模式」，电池使用模式选「均衡」或「性能」',
+    icon: 'flash-off-outline',
+  },
+  {
+    no: 6,
+    title: '关掉「智能省流量」',
+    desc: '用流量时这个功能会阻止 APP 在后台上传位置。',
+    path: '设置 → 移动网络 → 流量管理 → 关闭「智能省流量」',
+    icon: 'wifi-outline',
+  },
+  {
+    no: 7,
+    title: '别划掉常驻通知',
+    desc: '通知栏里「同行正在后台共享位置」是保活关键，划掉就会停止定位。锁屏也别清。',
+    path: '下拉通知栏 → 找到「同行正在后台共享位置」→ 保持它常驻；清理后台时不要点它',
+    icon: 'notifications-outline',
+  },
+];
+
+const GENERIC_STEPS: Step[] = [
+  {
+    no: 1,
+    title: '位置权限改成「始终允许」',
+    desc: '锁屏后也要能定位，务必选始终允许 + 高精度。',
+    path: '设置 → 应用管理 → 同行 → 权限 → 位置 → 始终允许',
+    icon: 'locate-outline',
+  },
+  {
+    no: 2,
+    title: '关闭电池优化',
+    desc: '把「同行」加入电池优化白名单，系统就不再冻结它。',
+    path: '设置 → 电池优化 → 所有应用 → 同行 → 不允许',
+    icon: 'battery-charging-outline',
+  },
+  {
+    no: 3,
+    title: '允许自启动和后台运行',
+    desc: '关闭自动管理，手动允许自启动、关联启动、后台活动。',
+    path: '设置 → 应用 → 自启动管理 / 应用启动管理 → 关闭自动管理 → 打开自启动 + 后台活动',
+    icon: 'rocket-outline',
+  },
+  {
+    no: 4,
+    title: '多任务加锁',
+    desc: '进入多任务界面，把「同行」卡片下拉加锁。',
+    path: '底部上滑进入多任务 → 按住「同行」卡片下拉 → 点小锁',
+    icon: 'lock-closed-outline',
+  },
+];
+
+export default function KeepAliveScreen() {
+  const family = detectDeviceFamily();
+  const model = deviceModelLabel();
+  const isHonor = family === 'honor' || family === 'huawei';
+  const steps = isHonor ? HONOR_STEPS : GENERIC_STEPS;
+  const { tracking, enableTracking } = usePartner();
+  const [done, setDone] = useState<Record<number, boolean>>({});
+  const [enabling, setEnabling] = useState(false);
+
+  const toggleDone = (no: number) => setDone((d) => ({ ...d, [no]: !d[no] }));
+  const doneCount = steps.filter((s) => done[s.no]).length;
+
+  const openAppSettings = () => {
+    Linking.openSettings().catch(() => {
+      Alert.alert('无法打开', '请手动进入 设置 → 应用 → 应用管理 → 同行');
+    });
+  };
+
+  const copySteps = async () => {
+    const lines = steps.map((s) => `${s.no}. ${s.title}\n   ${s.path}`);
+    const text = `【同行·${model} 后台保活设置】\n请按顺序设置，全部完成后对方就能持续看到位置：\n\n${lines.join('\n\n')}`;
+    await Clipboard.setStringAsync(text).catch(() => {});
+    Alert.alert('已复制', '设置步骤已复制，可以发给家人或照着做');
+  };
+
+  const handleEnable = async () => {
+    setEnabling(true);
+    try {
+      await enableTracking();
+      Alert.alert('已开启', '后台共享已启动。如果对方过一会儿又看不到，请务必完成上面的保活步骤。');
+    } catch (e: any) {
+      Alert.alert('开启失败', e.message ?? '请先给定位权限');
+    } finally {
+      setEnabling(false);
+    }
+  };
+
+  return (
+    <SafeAreaView style={styles.safe}>
+      <ScrollView contentContainerStyle={styles.scroll}>
+        <View style={styles.header}>
+          <TouchableOpacity onPress={() => router.back()} style={styles.back}>
+            <Ionicons name="chevron-back" size={24} color={theme.colors.text} />
+          </TouchableOpacity>
+          <Text style={styles.title}>后台保活助手</Text>
+          <View style={styles.back} />
+        </View>
+
+        <View style={styles.heroCard}>
+          <View style={styles.heroIcon}>
+            <Ionicons name="shield-checkmark-outline" size={30} color={theme.colors.primary} />
+          </View>
+          <Text style={styles.heroTitle}>{model}</Text>
+          <Text style={styles.heroText}>
+            {isHonor
+              ? '检测到你用的是荣耀 / 华为手机。这类手机为了省电，会主动冻结后台 APP 的定位——这就是「换别的手机可以、这台不行」的原因。按下面 7 步设好白名单，就能一直共享位置。'
+              : '不同安卓手机的后台策略不一样。按下面步骤把「同行」加入白名单，APP 关掉、锁屏后也能持续共享位置。'}
+          </Text>
+          <View style={styles.progressRow}>
+            <View style={styles.progressTrack}>
+              <View style={[styles.progressFill, { width: `${(doneCount / steps.length) * 100}%` }]} />
+            </View>
+            <Text style={styles.progressText}>{doneCount}/{steps.length} 已完成</Text>
+          </View>
+        </View>
+
+        <View style={styles.actionRow}>
+          <TouchableOpacity style={styles.primaryBtn} onPress={openAppSettings}>
+            <Ionicons name="settings-outline" size={18} color="#fff" />
+            <Text style={styles.primaryBtnText}>打开应用设置</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.secondaryBtn} onPress={copySteps}>
+            <Ionicons name="copy-outline" size={18} color={theme.colors.primary} />
+            <Text style={styles.secondaryBtnText}>复制步骤</Text>
+          </TouchableOpacity>
+        </View>
+
+        {steps.map((s) => (
+          <TouchableOpacity
+            key={s.no}
+            style={[styles.stepCard, done[s.no] && styles.stepCardDone]}
+            onPress={() => toggleDone(s.no)}
+          >
+            <View style={[styles.stepNo, done[s.no] && styles.stepNoDone]}>
+              {done[s.no] ? (
+                <Ionicons name="checkmark" size={18} color="#fff" />
+              ) : (
+                <Text style={styles.stepNoText}>{s.no}</Text>
+              )}
+            </View>
+            <View style={styles.stepBody}>
+              <View style={styles.stepTitleRow}>
+                <Ionicons name={s.icon} size={17} color={theme.colors.primary} />
+                <Text style={[styles.stepTitle, done[s.no] && styles.stepTitleDone]}>{s.title}</Text>
+              </View>
+              <Text style={styles.stepDesc}>{s.desc}</Text>
+              <View style={styles.pathBox}>
+                <Text style={styles.pathText}>{s.path}</Text>
+              </View>
+            </View>
+          </TouchableOpacity>
+        ))}
+
+        <TouchableOpacity style={styles.enableBtn} onPress={handleEnable} disabled={enabling}>
+          <Ionicons name={tracking ? 'checkmark-circle' : 'play-circle-outline'} size={20} color={tracking ? theme.colors.green : theme.colors.primary} />
+          <Text style={styles.enableBtnText}>
+            {enabling ? '开启中…' : tracking ? '后台共享已开启（点此重新确认）' : '设好了，点此开启后台共享'}
+          </Text>
+        </TouchableOpacity>
+
+        <View style={styles.footNote}>
+          <Ionicons name="information-circle-outline" size={16} color={theme.colors.textSub} />
+          <Text style={styles.footText}>
+            全部设好后，把 APP 切到后台、锁屏 10 分钟，再让对方看位置是否还在更新。如果还不行，用首页底部的「诊断」复制结果发回。
+          </Text>
+        </View>
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: { flex: 1, backgroundColor: theme.colors.bg },
+  scroll: { paddingBottom: 40 },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, paddingTop: 10, paddingBottom: 14 },
+  back: { width: 44, alignItems: 'center' },
+  title: { fontSize: theme.font.lg, fontWeight: '700', color: theme.colors.text },
+  heroCard: {
+    backgroundColor: theme.colors.card, borderRadius: theme.radius.lg,
+    padding: 20, marginHorizontal: 16, alignItems: 'center',
+    shadowColor: theme.colors.shadow, shadowOpacity: 1, shadowRadius: 12, elevation: 3,
+  },
+  heroIcon: {
+    width: 60, height: 60, borderRadius: 30, backgroundColor: theme.colors.primaryLight,
+    alignItems: 'center', justifyContent: 'center', marginBottom: 12,
+  },
+  heroTitle: { fontSize: theme.font.lg, fontWeight: '800', color: theme.colors.text },
+  heroText: { fontSize: theme.font.sm, color: theme.colors.textSub, textAlign: 'center', lineHeight: 21, marginTop: 10 },
+  progressRow: { flexDirection: 'row', alignItems: 'center', width: '100%', marginTop: 18, gap: 10 },
+  progressTrack: { flex: 1, height: 8, borderRadius: 4, backgroundColor: theme.colors.primaryLight, overflow: 'hidden' },
+  progressFill: { height: '100%', backgroundColor: theme.colors.primary, borderRadius: 4 },
+  progressText: { fontSize: theme.font.xs, color: theme.colors.primary, fontWeight: '700', minWidth: 62, textAlign: 'right' },
+  actionRow: { flexDirection: 'row', marginHorizontal: 16, marginTop: 14, gap: 10 },
+  primaryBtn: {
+    flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    backgroundColor: theme.colors.primary, borderRadius: 14, paddingVertical: 14, gap: 6,
+  },
+  primaryBtnText: { color: '#fff', fontSize: theme.font.sm, fontWeight: '700' },
+  secondaryBtn: {
+    flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    backgroundColor: theme.colors.card, borderWidth: 1, borderColor: theme.colors.primary,
+    borderRadius: 14, paddingVertical: 14, gap: 6,
+  },
+  secondaryBtnText: { color: theme.colors.primary, fontSize: theme.font.sm, fontWeight: '700' },
+  stepCard: {
+    flexDirection: 'row', backgroundColor: theme.colors.card, borderRadius: theme.radius.md,
+    padding: 14, marginHorizontal: 16, marginTop: 12,
+    borderWidth: 1, borderColor: theme.colors.border,
+  },
+  stepCardDone: { borderColor: theme.colors.green, backgroundColor: '#F4FBF7' },
+  stepNo: {
+    width: 30, height: 30, borderRadius: 15, backgroundColor: theme.colors.primaryLight,
+    alignItems: 'center', justifyContent: 'center', marginRight: 12, marginTop: 2,
+  },
+  stepNoDone: { backgroundColor: theme.colors.green },
+  stepNoText: { color: theme.colors.primary, fontWeight: '800', fontSize: 14 },
+  stepBody: { flex: 1 },
+  stepTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  stepTitle: { fontSize: theme.font.md, fontWeight: '700', color: theme.colors.text, flex: 1 },
+  stepTitleDone: { color: theme.colors.textSub, textDecorationLine: 'line-through' },
+  stepDesc: { fontSize: theme.font.xs, color: theme.colors.textSub, lineHeight: 18, marginTop: 6 },
+  pathBox: { backgroundColor: theme.colors.primarySoft, borderRadius: 10, padding: 10, marginTop: 8 },
+  pathText: { fontSize: 11, color: '#A4577A', lineHeight: 17 },
+  enableBtn: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    backgroundColor: theme.colors.card, borderRadius: theme.radius.md,
+    paddingVertical: 16, marginHorizontal: 16, marginTop: 20,
+    borderWidth: 1, borderColor: theme.colors.border, gap: 8,
+  },
+  enableBtnText: { fontSize: theme.font.md, fontWeight: '700', color: theme.colors.text },
+  footNote: { flexDirection: 'row', alignItems: 'flex-start', marginHorizontal: 20, marginTop: 20, gap: 6 },
+  footText: { flex: 1, fontSize: 11, color: theme.colors.textSub, lineHeight: 17 },
+});

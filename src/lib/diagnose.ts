@@ -3,10 +3,12 @@
  * 增强版：额外检查定位权限、分享开关，并主动上报一次验证写入是否成功。
  */
 import * as Location from 'expo-location';
-import { supabase, getMyUserId } from './supabase';
+import { supabase, getMyUserId, probeWriteLocation } from './supabase';
 import { getPartnerId } from './session';
 import { loadSettings } from './settings';
-import { publishCurrentLocationOnce, lastPublishError } from './location';
+import { publishCurrentLocationOnce, lastPublishError, lastLocateError, isBackgroundTrackingActive, lastPublishOkAt } from './location';
+import { detectDeviceFamily, deviceModelLabel } from './device';
+import { Platform } from 'react-native';
 
 export interface DiagResult {
   myId: string;
@@ -108,17 +110,77 @@ export async function runDiagnose(): Promise<DiagResult> {
     publishResult = '失败 ✗（' + (e instanceof Error ? e.message : String(e)) + '）';
   }
 
+  // —— 分步自检①：裸取定位（不写库），看能否拿到坐标 ——
+  let locateProbe = '未测';
+  try {
+    let probeLoc: Location.LocationObject | null = null;
+    for (const acc of [Location.LocationAccuracy.Highest, Location.LocationAccuracy.Balanced, Location.LocationAccuracy.Low]) {
+      try {
+        probeLoc = await Location.getCurrentPositionAsync({ accuracy: acc });
+        if (probeLoc?.coords && Number.isFinite(probeLoc.coords.latitude)) break;
+      } catch (e) {
+        locateProbe = `精度${acc}失败：${e instanceof Error ? e.message : String(e)};`;
+      }
+    }
+    if (probeLoc?.coords && Number.isFinite(probeLoc.coords.latitude)) {
+      locateProbe = `成功 ✓（${probeLoc.coords.latitude.toFixed(3)},${probeLoc.coords.longitude.toFixed(3)} 精度±${Math.round(probeLoc.coords.accuracy ?? 0)}m）`;
+    } else {
+      const cached = await Location.getLastKnownPositionAsync({ maxAge: 10 * 60_000 });
+      locateProbe += cached
+        ? `实时定位失败，但缓存位置可用 ✓（${cached.coords.latitude.toFixed(3)},${cached.coords.longitude.toFixed(3)}）`
+        : `失败 ✗（实时+缓存都拿不到坐标${lastLocateError ? '；' + lastLocateError : ''}）`;
+    }
+  } catch (e) {
+    locateProbe = '失败 ✗（' + (e instanceof Error ? e.message : String(e)) + '）';
+  }
+
+  // —— 分步自检②：裸写库（用测试坐标），看数据库是否接受写入 ——
+  let writeProbe = '未测';
+  try {
+    const r = await probeWriteLocation();
+    writeProbe = r.ok
+      ? `成功 ✓（坐标 ${r.coords}）`
+      : `失败 ✗（${r.error ?? '未知'}）`;
+  } catch (e) {
+    writeProbe = '失败 ✗（' + (e instanceof Error ? e.message : String(e)) + '）';
+  }
+
   const serverPartnerOk = !!serverPartnerId && serverPartnerId === localPartnerId;
+
+  // —— 后台存活状态（荣耀/华为等国产 ROM 的关键排查项）——
+  let bgTracking = '未知';
+  let lastOk = '无';
+  if (Platform.OS === 'android') {
+    try {
+      bgTracking = (await isBackgroundTrackingActive()) ? '运行中 ✓' : '未运行 ✗（后台服务可能被冻结）';
+    } catch {
+      bgTracking = '读取失败';
+    }
+    if (lastPublishOkAt > 0) {
+      const ageMin = Math.round((Date.now() - lastPublishOkAt) / 60000);
+      lastOk = ageMin < 1 ? '刚刚 ✓' : `${ageMin} 分钟前`;
+    }
+  }
+
+  const family = detectDeviceFamily();
+  const riskyRom = family === 'honor' || family === 'huawei' || family === 'xiaomi' || family === 'oppo' || family === 'vivo';
+
   const lines = [
+    `机型：${deviceModelLabel()} / ROM=${family}`,
     `我的账号：${short(myId)}`,
     `服务端伴侣：${short(serverPartnerId)}`,
     `本机伴侣：${short(localPartnerId)}`,
     `关系一致：${serverPartnerOk ? '是 ✓' : '否 ✗（需重新配对）'}`,
     `定位权限：前台=${fgStatus} / 后台=${bgStatus}`,
     `共享我的位置开关：${settings.shareMyLocation ? '开 ✓' : '关 ✗（去设置打开）'}`,
-    `主动上报测试：${publishResult}`,
+    `后台服务：${bgTracking}`,
+    `最近一次上报：${lastOk}`,
+    `①取定位自检：${locateProbe}`,
+    `②直接写库自检：${writeProbe}`,
+    `③完整上报测试：${publishResult}`,
     `我的最新上报：${before.text}`,
     `伴侣最新位置：${partnerLoc}`,
+    ...(riskyRom ? ['⚠ 国产ROM：如后台服务未运行，请到首页「后台保活设置」完成白名单'] : []),
   ];
 
   return {

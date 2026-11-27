@@ -19,6 +19,8 @@ import { DistanceCard } from '@/components/DistanceCard';
 import { MoodBar } from '@/components/MoodBar';
 import { isDemoMode } from '@/lib/demo';
 import { runDiagnose } from '@/lib/diagnose';
+import { needsKeepAliveGuide, deviceModelLabel } from '@/lib/device';
+import { Platform } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 
 export default function HomeScreen() {
@@ -165,6 +167,19 @@ export default function HomeScreen() {
               <Text style={styles.tip}>提示：系统后台定位未完全开启，请到设置里允许「始终定位」</Text>
             )}
 
+            {Platform.OS === 'android' && needsKeepAliveGuide() && (
+              <TouchableOpacity style={styles.keepAliveCard} onPress={() => router.push('/keepalive')}>
+                <View style={styles.keepAliveIcon}>
+                  <Ionicons name="shield-checkmark-outline" size={22} color={theme.colors.orange} />
+                </View>
+                <View style={styles.keepAliveText}>
+                  <Text style={styles.keepAliveTitle}>后台保活设置 · {deviceModelLabel()}</Text>
+                  <Text style={styles.keepAliveSub}>这台手机会冻结后台定位，照着设置才能一直共享</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
+              </TouchableOpacity>
+            )}
+
             <View style={styles.widgetHint}>
               <Ionicons name="sparkles-outline" size={16} color={theme.colors.primary} />
               <Text style={styles.widgetHintText}>
@@ -303,6 +318,19 @@ const styles = StyleSheet.create({
     marginTop: 12,
     lineHeight: 18,
   },
+  keepAliveCard: {
+    flexDirection: 'row', alignItems: 'center',
+    backgroundColor: '#FFF6E8', borderRadius: theme.radius.md,
+    padding: 14, marginHorizontal: 16, marginTop: 14,
+    borderWidth: 1, borderColor: '#FFE0B2',
+  },
+  keepAliveIcon: {
+    width: 40, height: 40, borderRadius: 20,
+    backgroundColor: '#FFECD0', alignItems: 'center', justifyContent: 'center',
+  },
+  keepAliveText: { flex: 1, marginLeft: 12 },
+  keepAliveTitle: { fontSize: theme.font.sm, fontWeight: '700', color: '#A96B20' },
+  keepAliveSub: { fontSize: theme.font.xs, color: '#A96B20', marginTop: 3, lineHeight: 16 },
   widgetHint: {
     flexDirection: 'row',
     alignItems: 'center',

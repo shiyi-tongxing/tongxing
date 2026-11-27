@@ -34,7 +34,9 @@ async function configureChannel(): Promise<void> {
   if (Platform.OS !== 'android') return;
   await Notifications.setNotificationChannelAsync('couple-location', {
     name: '伴侣位置',
-    importance: Notifications.AndroidImportance.LOW,
+    // 用 DEFAULT 而非 LOW：国产 ROM 对低优先级通知会连同前台服务一起冻结，
+    // 提高优先级能显著提升后台定位服务的存活率。
+    importance: Notifications.AndroidImportance.DEFAULT,
     vibrationPattern: [0],
     lightColor: '#FF5C8A',
     description: '常驻显示伴侣的位置与停留时间',

@@ -196,19 +196,67 @@ async function publishMyLocation(sample: LocationSample): Promise<void> {
 }
 
 /**
+ * 多级降级取位。
+ * 背景：荣耀/华为等国产机在室内或没开「高精度」时，Accuracy.Highest 会长时间等 GPS 卫星
+ * 直到超时抛错，导致整个上报链路在最前面就断了（表现为「从未上报成功 + 未拿到错误详情」）。
+ * 策略：Highest 失败 → Balanced → Low → 最后一次已知位置，逐级兜底，确保一定能拿到坐标。
+ * 每一级失败都记录到 lastLocateError，诊断面板可直接看到卡在哪一级。
+ */
+export async function getBestPosition(): Promise<Location.LocationObject | null> {
+  const fg = await Location.getForegroundPermissionsAsync();
+  if (fg.status !== 'granted') {
+    lastLocateError = '定位权限未授予';
+    return null;
+  }
+  const levels: Array<[string, Location.Accuracy]> = [
+    ['Highest', Location.Accuracy.Highest],
+    ['Balanced', Location.Accuracy.Balanced],
+    ['Low', Location.Accuracy.Low],
+  ];
+  for (const [name, accuracy] of levels) {
+    try {
+      const loc = await Location.getCurrentPositionAsync({ accuracy });
+      if (loc?.coords && Number.isFinite(loc.coords.latitude) && Number.isFinite(loc.coords.longitude)) {
+        lastLocateError = null;
+        return loc;
+      }
+      lastLocateError = `${name} 返回坐标无效`;
+    } catch (e) {
+      lastLocateError = `${name} 失败：${e instanceof Error ? e.message : String(e)}`;
+    }
+  }
+  // 最后兜底：系统缓存的最近一次位置（无需重新定位，几乎不会失败）
+  try {
+    const cached = await Location.getLastKnownPositionAsync({ maxAge: 10 * 60_000 });
+    if (cached && Number.isFinite(cached.coords.latitude) && Number.isFinite(cached.coords.longitude)) {
+      lastLocateError = null;
+      return cached;
+    }
+  } catch (e) {
+    lastLocateError = `缓存位置也失败：${e instanceof Error ? e.message : String(e)}`;
+  }
+  return null;
+}
+
+/** 最近一次定位失败的详情，供诊断展示 */
+export let lastLocateError: string | null = null;
+
+/**
  * 主动上报一次当前位置。
  * 用途：APP 打开 / 切回前台时立刻把位置发出去，确保伴侣端马上能看到。
  * 这样即便后台权限没开、后台追踪没启动，只要 APP 在前台就会上报，避免「对方看不到我」。
  */
 export async function publishCurrentLocationOnce(): Promise<void> {
   try {
-    const fg = await Location.getForegroundPermissionsAsync();
-    if (fg.status !== 'granted') return;
-    // 用最高精度取一次当前位置，改善对方看到的位置误差
-    const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Highest });
+    const loc = await getBestPosition();
+    if (!loc) {
+      lastPublishError = `取定位失败：${lastLocateError ?? '未知'}`;
+      return;
+    }
     // 直接写库，不走 handling 锁，保证一定发出去
     await publishMyLocation(await toSample(loc));
   } catch (e) {
+    lastPublishError = `上报异常：${e instanceof Error ? e.message : String(e)}`;
     console.warn('[同行] 主动上报位置失败:', e);
   }
 }
@@ -369,6 +417,7 @@ export async function refreshPartnerSnapshot(): Promise<PartnerSnapshot | null> 
  * 心情本身是本地状态（带 TTL），编码进下一次位置上报的 speed 字段。
  */
 export async function publishMoodNow(): Promise<void> {
-  const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Highest });
+  const loc = await getBestPosition();
+  if (!loc) return;
   await publishMyLocation(await toSample(loc));
 }
