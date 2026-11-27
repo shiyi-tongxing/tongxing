@@ -68,7 +68,7 @@ export async function startForegroundTracking(): Promise<void> {
   }
   foregroundSub = await Location.watchPositionAsync(
     {
-      accuracy: Location.Accuracy.Balanced,
+      accuracy: Location.Accuracy.High,
       timeInterval: FOREGROUND_INTERVAL_MS,
       distanceInterval: LOCATION_ACCURACY / 2,
     },
@@ -103,7 +103,7 @@ export async function startBackgroundTracking(): Promise<boolean> {
   if (!granted) return false;
 
   await Location.startLocationUpdatesAsync(LOCATION_TASK_NAME, {
-    accuracy: Location.Accuracy.Balanced,
+    accuracy: Location.Accuracy.High,
     timeInterval: LOCATION_INTERVAL_MS,
     distanceInterval: LOCATION_ACCURACY,
     showsBackgroundLocationIndicator: Platform.OS === 'ios',
@@ -132,6 +132,23 @@ export async function getOneShotLocation(): Promise<LocationSample | null> {
   if (fg.status !== 'granted') return null;
   const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
   return toSample(loc);
+}
+
+/**
+ * 主动上报一次当前位置。
+ * 用途：APP 打开 / 切回前台时立刻把位置发出去，确保伴侣端马上能看到。
+ * 这样即便后台权限没开、后台追踪没启动，只要 APP 在前台就会上报，避免「对方看不到我」。
+ */
+export async function publishCurrentLocationOnce(): Promise<void> {
+  try {
+    const fg = await Location.getForegroundPermissionsAsync();
+    if (fg.status !== 'granted') return;
+    // 用最高精度取一次当前位置，改善对方看到的位置误差
+    const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Highest });
+    await handleLocationUpdate(toSample(loc));
+  } catch (e) {
+    console.warn('[同行] 主动上报位置失败:', e);
+  }
 }
 
 function toSample(loc: Location.LocationObject): LocationSample {
