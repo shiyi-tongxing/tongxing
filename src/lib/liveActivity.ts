@@ -49,7 +49,10 @@ function buildPayload(snap: PartnerSnapshot): Record<string, any> {
 
   let batteryText = '';
   if (snap.batteryLevel != null) {
-    batteryText = `电量 ${Math.round(snap.batteryLevel * 100)}%`;
+    // batteryLevel 本身就是 0-100 的整数（StatusCard / 低电量提醒都直接当百分数用），
+    // 之前误乘 100 导致 22% 显示成 2200%。这里再 clamp 一次防止异常值。
+    const lvl = Math.max(0, Math.min(100, Math.round(snap.batteryLevel)));
+    batteryText = `电量 ${lvl}%`;
   }
 
   const timeText = new Date(snap.updatedAt).toLocaleTimeString('zh-CN', {

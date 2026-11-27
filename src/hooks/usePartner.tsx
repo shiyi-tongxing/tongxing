@@ -189,39 +189,52 @@ export function PartnerProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let mounted = true;
-    (async () => {
-      if (demoRef.current) {
-        await reloadProfile();
-        await reloadSettings();
-        if (mounted) {
-          setPermissionGranted(true);
-          setTracking(true);
-          await startDemoMode((snap) => { if (mounted) setSnapshot(snap); });
-          setLoading(false);
-        }
-        return;
-      }
-      await initApp();
-      await Promise.all([reloadProfile(), reloadSettings()]);
-      // 提醒类功能（失联/低电量/到家离开/SOS）依赖通知权限，
-      // 不能只在「开启后台定位」时才申请——很多用户只在前台用，也要能收到提醒。
-      void requestNotificationPermission().catch(() => {});
-      if (!mounted) return;
-      const granted = await isBackgroundPermissionGranted();
-      if (mounted) setPermissionGranted(granted);
-      // 只要有定位权限（前台即可）就启动前台追踪并上报，
-      // 不再依赖后台权限——否则重装后只给「使用时允许」会完全不上报。
-      await startForegroundTracking();
-      // 主动上报一次，让伴侣立刻能看到当前位置
-      void publishCurrentLocationOnce();
-      if (granted) {
-        const active = await isBackgroundTrackingActive();
-        if (mounted) setTracking(active);
-      }
+    // 兜底：从灵动岛 / 深链冷启动进入时，某些系统 API（定位权限、前台追踪等）
+    // 可能迟迟不返回，导致 loading 永远为 true、首页卡在「正在连接」。
+    // 无论初始化走到哪一步，最多 6 秒后强制放行首页；后续数据到齐会自动刷新。
+    const safetyTimer = setTimeout(() => {
       if (mounted) setLoading(false);
+    }, 6000);
+    (async () => {
+      try {
+        if (demoRef.current) {
+          await reloadProfile();
+          await reloadSettings();
+          if (mounted) {
+            setPermissionGranted(true);
+            setTracking(true);
+            await startDemoMode((snap) => { if (mounted) setSnapshot(snap); });
+          }
+          return;
+        }
+        await initApp();
+        await Promise.all([reloadProfile(), reloadSettings()]);
+        // 提醒类功能（失联/低电量/到家离开/SOS）依赖通知权限，
+        // 不能只在「开启后台定位」时才申请——很多用户只在前台用，也要能收到提醒。
+        void requestNotificationPermission().catch(() => {});
+        if (!mounted) return;
+        const granted = await isBackgroundPermissionGranted().catch(() => false);
+        if (mounted) setPermissionGranted(granted);
+        // 只要有定位权限（前台即可）就启动前台追踪并上报，
+        // 不再依赖后台权限——否则重装后只给「使用时允许」会完全不上报。
+        // 这一步在深链冷启动时偶发卡顿，包一层 catch 保证不阻断首页。
+        await startForegroundTracking().catch(() => {});
+        // 主动上报一次，让伴侣立刻能看到当前位置
+        void publishCurrentLocationOnce();
+        if (granted) {
+          const active = await isBackgroundTrackingActive().catch(() => false);
+          if (mounted) setTracking(active);
+        }
+      } catch (e) {
+        console.warn('[同行] 初始化异常（已放行首页）:', e);
+      } finally {
+        clearTimeout(safetyTimer);
+        if (mounted) setLoading(false);
+      }
     })();
     return () => {
       mounted = false;
+      clearTimeout(safetyTimer);
       if (demoRef.current) stopDemoMode();
       unsubscribeRef.current?.();
       unsubscribeSelfRef.current?.();

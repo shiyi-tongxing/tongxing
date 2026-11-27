@@ -81,7 +81,7 @@ struct TongxingIslandLiveActivity: Widget {
             .padding(14)
             .activityBackgroundTint(dark.opacity(0.92))
             .activitySystemActionForegroundColor(.white)
-            .widgetURL(URL(string: "couplelocation://island"))
+            .widgetURL(URL(string: "couplelocation://"))
         } dynamicIsland: { context in
             DynamicIsland {
                 // 展开态 · 左：头像与名字
@@ -168,7 +168,7 @@ struct TongxingIslandLiveActivity: Widget {
                     }
                 }
             }
-            .widgetURL(URL(string: "couplelocation://island"))
+            .widgetURL(URL(string: "couplelocation://"))
         }
     }
 }
