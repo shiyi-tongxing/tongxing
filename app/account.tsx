@@ -65,7 +65,7 @@ export default function AccountScreen() {
         await linkEmailToAccount(email, password);
         Alert.alert(
           '验证邮件已发送',
-          `已向 ${email.trim()} 发送确认邮件。请去邮箱点开确认链接，然后回来点「我已确认，完成绑定」。\n\n注意：免费服务每小时只发 2 封邮件，若提示发送过多请等 1 小时后再试。`,
+          `已向 ${email.trim()} 发送确认邮件。请去邮箱点开确认链接，然后回来点「我已确认，完成绑定」。\n\n如果点开链接后浏览器显示空白或打不开，不用管它——邮箱已经验证成功了，直接回到 APP 点「我已确认，完成绑定」即可。\n\n注意：免费服务每小时只发 2 封邮件，若提示发送过多请等 1 小时后再试。`,
           [
             { text: '稍后处理' },
             { text: '我已确认，完成绑定', onPress: () => void doFinishLink() },

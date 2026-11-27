@@ -38,14 +38,14 @@ export default function HomeScreen() {
   const [diagnosing, setDiagnosing] = useState(false);
   // 需求3：点报平安后，把心情 emoji 传给地图，让地图弹出位置图标
   // 带 nonce，保证同一心情再次点击也能重新触发图标动画
-  const [moodPin, setMoodPin] = useState<{ emoji: string; nonce: number } | null>(null);
+  const [moodPin, setMoodPin] = useState<{ emoji: string; label: string; nonce: number } | null>(null);
   // 纪念日：首页显示「在一起天数」或最近的倒计时
   const [annivSummary, setAnnivSummary] = useState<string | null>(null);
   const [annivEmoji, setAnnivEmoji] = useState('💕');
 
   React.useEffect(() => {
     getMyMood().then((m) => {
-      if (m.mood !== 'none') setMoodPin({ emoji: MOOD_META[m.mood].emoji, nonce: Date.now() });
+      if (m.mood !== 'none') setMoodPin({ emoji: MOOD_META[m.mood].emoji, label: MOOD_META[m.mood].label, nonce: Date.now() });
     }).catch(() => {});
   }, []);
 
@@ -86,7 +86,7 @@ export default function HomeScreen() {
   const handleMoodSent = () => {
     // 重新读取本机心情，触发地图图标弹出（nonce 保证同一心情再次点击也刷新）
     getMyMood().then((m) => {
-      if (m.mood !== 'none') setMoodPin({ emoji: MOOD_META[m.mood as MoodKind].emoji, nonce: Date.now() });
+      if (m.mood !== 'none') setMoodPin({ emoji: MOOD_META[m.mood as MoodKind].emoji, label: MOOD_META[m.mood as MoodKind].label, nonce: Date.now() });
       else setMoodPin(null);
     }).catch(() => {});
     void refresh();

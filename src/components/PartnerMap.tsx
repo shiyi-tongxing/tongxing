@@ -11,7 +11,7 @@ import leafletCss from '@/lib/leafletCssString';
 interface Props {
   snapshot: PartnerSnapshot | null;
   /** 本机刚点报平安的心情 —— 点击后地图上弹出一个醒目的位置图标 */
-  moodEmoji?: { emoji: string; nonce: number } | null;
+  moodEmoji?: { emoji: string; label: string; nonce: number } | null;
 }
 
 const DEFAULT_LAT = 31.2304;
@@ -39,13 +39,14 @@ export function PartnerMap({ snapshot, moodEmoji }: Props) {
     webRef.current?.injectJavaScript(js);
   }, [glat, glng, emoji]);
 
-  // 需求3：点报平安后，在地图上弹出一个醒目的心情位置图标（几秒后自动消失）
+  // 点报平安后，在头像位置弹出中文心情标签（几秒后自动消失）。
+  // 注意：坐标不在这里传，由 WebView 内主 marker 实时提供，保证与头像完全重合、零偏移。
   const moodNonce = moodEmoji?.nonce;
   React.useEffect(() => {
     if (!moodEmoji) return;
-    const js = `window.__showMoodPin && window.__showMoodPin(${glat}, ${glng}, ${JSON.stringify(moodEmoji.emoji)});`;
+    const js = `window.__showMoodPin && window.__showMoodPin(${JSON.stringify(moodEmoji.label || '平安')});`;
     webRef.current?.injectJavaScript(js);
-  }, [moodNonce, glat, glng]);
+  }, [moodNonce]);
 
   const locate = () => {
     webRef.current?.injectJavaScript(
@@ -74,7 +75,7 @@ export function PartnerMap({ snapshot, moodEmoji }: Props) {
           );
           if (moodEmoji) {
             webRef.current?.injectJavaScript(
-              `window.__showMoodPin && window.__showMoodPin(${glat}, ${glng}, ${JSON.stringify(moodEmoji.emoji)});`,
+              `window.__showMoodPin && window.__showMoodPin(${JSON.stringify(moodEmoji.label || '平安')});`,
             );
           }
         }}
@@ -108,12 +109,11 @@ html, body, #map { margin:0; padding:0; width:100%; height:100%; overflow:hidden
 .tpin { width:46px; height:46px; border-radius:23px; background:#fff; border:3px solid #FF5C8A;
   display:flex; align-items:center; justify-content:center; font-size:22px;
   box-shadow:0 4px 12px rgba(255,92,138,0.45); }
-.mood-pin { width:60px; height:60px; border-radius:30px; background:#fff; border:4px solid #FF5C8A;
-  display:flex; align-items:center; justify-content:center; font-size:30px;
-  box-shadow:0 6px 18px rgba(255,92,138,0.6); animation:moodpop .5s ease-out; }
-@keyframes moodpop { 0%{ transform:scale(.2); opacity:0; } 70%{ transform:scale(1.25); opacity:1; } 100%{ transform:scale(1); opacity:1; } }
-.mood-ring { border:3px solid rgba(255,92,138,0.5); background:rgba(255,92,138,0.15); animation:moodring 1.6s ease-out infinite; }
-@keyframes moodring { 0%{ transform:scale(.5); opacity:.9; } 100%{ transform:scale(2.2); opacity:0; } }
+.mood-bubble-wrap { display:flex; align-items:center; justify-content:center; }
+.mood-bubble { width:120px; display:flex; align-items:center; justify-content:center; }
+.mood-pin { padding:8px 16px; max-width:114px; border-radius:22px; background:#FF5C8A; border:2px solid #fff;
+  display:flex; align-items:center; justify-content:center; font-size:15px; font-weight:700; color:#fff; white-space:nowrap;
+  box-shadow:0 4px 14px rgba(255,92,138,0.5); }
 </style>
 </head>
 <body>
@@ -144,19 +144,24 @@ html, body, #map { margin:0; padding:0; width:100%; height:100%; overflow:hidden
   window.__locatePartner = function(la, lo) {
     map.flyTo([la, lo], ${DEFAULT_ZOOM}, { duration: 0.6 });
   };
-  // 需求3：点报平安后弹出心情位置图标（带扩散光圈），几秒后移除
+  // 点报平安后，在「对方头像正上方」弹出一个中文心情气泡，几秒后自动消失。
+  // 关键修复：坐标直接取主 marker 的实时位置 marker.getLatLng()，绝不再单独传坐标，
+  // 避免与头像错位；不做 flyTo（地图不动，杜绝视觉偏移）；不用 emoji（杜绝方框乱码）。
   var moodLayer = null;
-  window.__showMoodPin = function(la, lo, em) {
+  window.__showMoodPin = function(label) {
     if (moodLayer) { map.removeLayer(moodLayer); moodLayer = null; }
-    var ring = L.divIcon({ className:'mood-ring', html:'', iconSize:[40,40], iconAnchor:[20,20] });
-    var pin = L.divIcon({ className:'', html:'<div class="mood-pin">'+em+'</div>', iconSize:[60,60], iconAnchor:[30,30] });
-    var group = L.layerGroup([
-      L.marker([la, lo], { icon: ring, interactive:false }),
-      L.marker([la, lo], { icon: pin, interactive:false })
-    ]).addTo(map);
-    moodLayer = group;
-    map.flyTo([la, lo], ${DEFAULT_ZOOM}, { duration: 0.5 });
-    setTimeout(function(){ if (moodLayer === group) { map.removeLayer(group); moodLayer = null; } }, 5000);
+    var pos = marker.getLatLng();
+    var safe = String(label || '平安').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    // 固定宽度气泡，用 iconAnchor 让气泡底部尖端正对头像中心：水平居中(宽/2)、垂直在头像上方
+    // 中文短标签最多 4 字，宽度固定 120px 足够，绝不会被挤成方框
+    var pin = L.divIcon({
+      className:'mood-bubble-wrap',
+      html:'<div class="mood-bubble"><div class="mood-pin">'+safe+'</div></div>',
+      iconSize:[120,44], iconAnchor:[60,54]
+    });
+    var m = L.marker(pos, { icon: pin, interactive:false }).addTo(map);
+    moodLayer = m;
+    setTimeout(function(){ if (moodLayer === m) { map.removeLayer(m); moodLayer = null; } }, 4000);
   };
 </script>
 </body>

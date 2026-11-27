@@ -48,6 +48,7 @@ function mapAuthError(msg: string): string {
   ) {
     return RATE_LIMIT_TIP;
   }
+  if (m.includes('redirect') && m.includes('not allowed')) return '确认链接的跳转地址未被服务器允许，请重新点一次「保存」发送新邮件';
   if (m.includes('network') || m.includes('fetch')) return '网络异常，请检查网络后重试';
   return msg;
 }
@@ -86,7 +87,15 @@ export async function linkEmailToAccount(email: string, password: string): Promi
     if (!(await getAccountInfo()).userId) await ensureSignedIn();
     // 关键修复：只传 email，不传 password。匿名账号已有临时密码，
     // 同时传 password 会报 "New password should be different from the old password"。
-    const { error } = await supabase.auth.updateUser({ email: email.trim() });
+    // 关键修复：显式指定确认链接跳转到一个能在浏览器打开的 https 页面。
+    // 项目 Site URL 之前是自定义 scheme（couplelocation://），点确认邮件会跳转过去，
+    // 手机浏览器打不开 → 用户以为失败。跳到 https 页面后邮箱其实已验证，
+    // 回到 APP 点「我已点开确认邮件」即可完成绑定。
+    const redirectUrl = process.env.EXPO_PUBLIC_SUPABASE_URL || 'https://vrxpmzashzvuzhbizqph.supabase.co';
+    const { error } = await supabase.auth.updateUser(
+      { email: email.trim() },
+      { emailRedirectTo: redirectUrl },
+    );
     if (error) throw new Error(mapAuthError(error.message));
     // 暂存密码，供邮箱确认后设置
     await AsyncStorage.setItem(PENDING_PASSWORD_KEY, password);
