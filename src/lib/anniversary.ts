@@ -17,6 +17,8 @@ import { getCoupleAnniversaries, saveCoupleAnniversaries, subscribeCoupleAnniver
 
 const KEY = 'tongxing.anniversaries.v1';
 const TOGETHER_KEY = 'tongxing.togetherDate.v1';
+/** v27：首次云端迁移完成标记。云端表刚建好时，本地历史数据需先合并上云，不能被空云端冲掉。 */
+const MIGRATED_KEY = 'tongxing.anniv.migrated.v1';
 
 export interface Anniversary {
   id: string;
@@ -186,6 +188,14 @@ export function countdown(a: Anniversary | null | undefined): CountdownResult | 
   return { days, label, targetDate: fmt(target) };
 }
 
+/** v27：合并两份列表，按 id 去重（云端优先），用于首次迁移时保护本地历史数据 */
+function mergeLists(cloud: Anniversary[], local: Anniversary[]): Anniversary[] {
+  const byId = new Map<string, Anniversary>();
+  for (const a of local) byId.set(a.id, a);
+  for (const a of cloud) byId.set(a.id, a); // 云端覆盖本地，避免重复
+  return Array.from(byId.values());
+}
+
 /** 取出最近的一个倒计时（按距今天数绝对值由小到大，且未设置日期的忽略） */
 export function nearestAnniversary(list: Anniversary[]): { item: Anniversary; result: CountdownResult } | null {
   if (!Array.isArray(list)) return null;
@@ -200,8 +210,11 @@ export function nearestAnniversary(list: Anniversary[]): { item: Anniversary; re
 /** ---------- 云端共享（一人设置，两人显示） ---------- */
 
 /**
- * 从云端拉取共享数据覆盖本地缓存。
- * 返回 { together, list } 供 UI 直接刷新；云端不可用 / 未建表时返回 null（保持本地数据）。
+ * 从云端拉取共享数据；云端不可用时返回 null（保持本地数据）。
+ *
+ * v27 首次迁移保护：云端表刚建好、云端为空而本地存有历史数据时，
+ * 先把本地数据合并推送上云，绝不用空云端覆盖本地，避免丢数据。
+ * 两端先后打开会各自把本地数据并入云端（按 id 去重），实现数据汇聚。
  */
 export async function syncFromCloud(): Promise<{
   together: string | null;
@@ -209,15 +222,55 @@ export async function syncFromCloud(): Promise<{
 } | null> {
   const remote = await getCoupleAnniversaries();
   if (!remote) return null;
-  const list = sanitizeList(remote.items);
-  const together = typeof remote.together === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(remote.together)
-    ? remote.together
-    : null;
-  // 覆盖本地缓存，作为离线回退
-  await AsyncStorage.setItem(KEY, JSON.stringify(list));
-  if (together) await AsyncStorage.setItem(TOGETHER_KEY, together);
-  else await AsyncStorage.removeItem(TOGETHER_KEY);
-  return { together, list };
+
+  const cloudList = sanitizeList(remote.items);
+  const cloudTogether =
+    typeof remote.together === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(remote.together)
+      ? remote.together
+      : null;
+
+  let migrated = false;
+  try { migrated = (await AsyncStorage.getItem(MIGRATED_KEY)) === '1'; } catch {}
+
+  // 首次迁移：本机尚未迁移过 → 把本地历史数据与云端合并后上云一次。
+  // 两端先后打开时，各自把本地数据并入云端（按 id 去重），避免任何一端数据丢失。
+  if (!migrated) {
+    const localList = await loadAnniversaries();
+    const localTogether = await getTogetherDate();
+    if (localList.length > 0 || localTogether) {
+      const mergedList = mergeLists(cloudList, localList);
+      const mergedTogether = cloudTogether || localTogether;
+      // 云端数据已完全覆盖本地时才跳过推送，否则合并上云一次
+      const needPush =
+        mergedList.length !== cloudList.length || mergedTogether !== cloudTogether;
+      if (needPush) {
+        // 先标记再推，缩小实时订阅回调导致的重复推送窗口；失败则回滚
+        try { await AsyncStorage.setItem(MIGRATED_KEY, '1'); } catch {}
+        const ok = await saveCoupleAnniversaries(mergedTogether, mergedList as unknown[]);
+        if (!ok) {
+          try { await AsyncStorage.removeItem(MIGRATED_KEY); } catch {}
+          return null; // 推送失败：保留本地，等下次再试
+        }
+        try { await AsyncStorage.setItem(KEY, JSON.stringify(mergedList)); } catch {}
+        if (mergedTogether) {
+          try { await AsyncStorage.setItem(TOGETHER_KEY, mergedTogether); } catch {}
+        }
+        return { together: mergedTogether, list: mergedList };
+      }
+    }
+    // 本地无新增数据，标记为已迁移，走常规逻辑
+    try { await AsyncStorage.setItem(MIGRATED_KEY, '1'); } catch {}
+  }
+
+  // 常规同步：以云端为准覆盖本地缓存（作为离线回退）
+  try { await AsyncStorage.setItem(MIGRATED_KEY, '1'); } catch {}
+  try { await AsyncStorage.setItem(KEY, JSON.stringify(cloudList)); } catch {}
+  if (cloudTogether) {
+    try { await AsyncStorage.setItem(TOGETHER_KEY, cloudTogether); } catch {}
+  } else {
+    try { await AsyncStorage.removeItem(TOGETHER_KEY); } catch {}
+  }
+  return { together: cloudTogether, list: cloudList };
 }
 
 /** 订阅云端变化：对方改动时自动拉取并回调最新数据 */
