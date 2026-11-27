@@ -8,6 +8,7 @@ import { getPartnerId } from './session';
 import { loadSettings } from './settings';
 import { publishCurrentLocationOnce, lastPublishError, lastLocateError, isBackgroundTrackingActive, lastPublishOkAt } from './location';
 import { detectDeviceFamily, deviceModelLabel } from './device';
+import { getNativePosition, getNativeProviderInfo, hasNativeLocation } from './nativeLocation';
 import { Platform } from 'react-native';
 
 export interface DiagResult {
@@ -125,27 +126,41 @@ export async function runDiagnose(): Promise<DiagResult> {
   }
 
   // —— 分步自检①：裸取定位（不写库），看能否拿到坐标 ——
+  // 安卓有原生模块时优先测原生（绕开 GMS），否则测 expo-location。
   let locateProbe = '未测';
-  try {
-    let probeLoc: Location.LocationObject | null = null;
-    for (const acc of [Location.LocationAccuracy.Highest, Location.LocationAccuracy.Balanced, Location.LocationAccuracy.Low]) {
-      try {
-        probeLoc = await Location.getCurrentPositionAsync({ accuracy: acc });
-        if (probeLoc?.coords && Number.isFinite(probeLoc.coords.latitude)) break;
-      } catch (e) {
-        locateProbe = `精度${acc}失败：${e instanceof Error ? e.message : String(e)};`;
+  if (hasNativeLocation()) {
+    try {
+      const nativeProvider = await getNativeProviderInfo();
+      const c = await getNativePosition(8000);
+      locateProbe = c
+        ? `原生定位成功 ✓（${c.latitude.toFixed(3)},${c.longitude.toFixed(3)} 精度±${Math.round(c.accuracy)}m / ${c.provider}）`
+        : `原生定位失败 ✗（LocationManager 无有效坐标${lastLocateError ? '；' + lastLocateError : ''}）`;
+      if (nativeProvider) locateProbe += `；provider: ${nativeProvider}`;
+    } catch (e) {
+      locateProbe = '原生定位异常 ✗（' + (e instanceof Error ? e.message : String(e)) + '）';
+    }
+  } else {
+    try {
+      let probeLoc: Location.LocationObject | null = null;
+      for (const acc of [Location.LocationAccuracy.Highest, Location.LocationAccuracy.Balanced, Location.LocationAccuracy.Low]) {
+        try {
+          probeLoc = await Location.getCurrentPositionAsync({ accuracy: acc });
+          if (probeLoc?.coords && Number.isFinite(probeLoc.coords.latitude)) break;
+        } catch (e) {
+          locateProbe = `精度${acc}失败：${e instanceof Error ? e.message : String(e)};`;
+        }
       }
+      if (probeLoc?.coords && Number.isFinite(probeLoc.coords.latitude)) {
+        locateProbe = `成功 ✓（${probeLoc.coords.latitude.toFixed(3)},${probeLoc.coords.longitude.toFixed(3)} 精度±${Math.round(probeLoc.coords.accuracy ?? 0)}m）`;
+      } else {
+        const cached = await Location.getLastKnownPositionAsync({ maxAge: 10 * 60_000 });
+        locateProbe += cached
+          ? `实时定位失败，但缓存位置可用 ✓（${cached.coords.latitude.toFixed(3)},${cached.coords.longitude.toFixed(3)}）`
+          : `失败 ✗（实时+缓存都拿不到坐标${lastLocateError ? '；' + lastLocateError : ''}）`;
+      }
+    } catch (e) {
+      locateProbe = '失败 ✗（' + (e instanceof Error ? e.message : String(e)) + '）';
     }
-    if (probeLoc?.coords && Number.isFinite(probeLoc.coords.latitude)) {
-      locateProbe = `成功 ✓（${probeLoc.coords.latitude.toFixed(3)},${probeLoc.coords.longitude.toFixed(3)} 精度±${Math.round(probeLoc.coords.accuracy ?? 0)}m）`;
-    } else {
-      const cached = await Location.getLastKnownPositionAsync({ maxAge: 10 * 60_000 });
-      locateProbe += cached
-        ? `实时定位失败，但缓存位置可用 ✓（${cached.coords.latitude.toFixed(3)},${cached.coords.longitude.toFixed(3)}）`
-        : `失败 ✗（实时+缓存都拿不到坐标${lastLocateError ? '；' + lastLocateError : ''}）`;
-    }
-  } catch (e) {
-    locateProbe = '失败 ✗（' + (e instanceof Error ? e.message : String(e)) + '）';
   }
 
   // —— 分步自检②：裸写库（用测试坐标），看数据库是否接受写入 ——

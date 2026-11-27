@@ -4,6 +4,13 @@ import * as Battery from 'expo-battery';
 import * as Network from 'expo-network';
 import { Linking, Platform } from 'react-native';
 import {
+  getNativePosition,
+  startNativeContinuous,
+  stopNativeContinuous,
+  hasNativeLocation,
+  type NativeCoords,
+} from './nativeLocation';
+import {
   FOREGROUND_INTERVAL_MS,
   LOCATION_ACCURACY,
   LOCATION_INTERVAL_MS,
@@ -63,6 +70,8 @@ export async function isBackgroundPermissionGranted(): Promise<boolean> {
 /** ---------- 前台定位 ---------- */
 
 let foregroundSub: Location.LocationSubscription | null = null;
+/** 原生持续定位订阅（国产 ROM 绕开 GMS 用），与 expo 订阅二选一 */
+let nativeSub: { remove: () => void } | null = null;
 
 /**
  * 本机最后一次「成功上报」的高精度坐标。
@@ -73,12 +82,27 @@ let foregroundSub: Location.LocationSubscription | null = null;
 let lastReportedSample: LocationSample | null = null;
 
 export async function startForegroundTracking(): Promise<void> {
-  if (foregroundSub) return;
+  if (foregroundSub || nativeSub) return;
   const granted = await isBackgroundPermissionGranted();
   if (!granted) {
     const fg = await Location.getForegroundPermissionsAsync();
     if (fg.status !== 'granted') return;
   }
+
+  // 安卓且具备原生模块：优先用原生 LocationManager 持续定位，彻底绕开 GMS。
+  // 这是荣耀/华为等无 GMS 机型能取到坐标的关键。
+  if (hasNativeLocation()) {
+    nativeSub = startNativeContinuous(
+      (c) => {
+        void sampleFromCoords(c).then(handleLocationUpdate);
+      },
+      FOREGROUND_INTERVAL_MS,
+      LOCATION_ACCURACY / 2,
+    );
+    if (nativeSub) return;
+  }
+
+  // iOS 或原生不可用时回退到 expo-location
   foregroundSub = await Location.watchPositionAsync(
     {
       accuracy: Location.Accuracy.High,
@@ -94,6 +118,9 @@ export async function startForegroundTracking(): Promise<void> {
 export function stopForegroundTracking(): void {
   foregroundSub?.remove();
   foregroundSub = null;
+  nativeSub?.remove();
+  nativeSub = null;
+  stopNativeContinuous();
 }
 
 /** ---------- 后台定位任务 ---------- */
@@ -153,6 +180,11 @@ export async function getOneShotLocation(): Promise<LocationSample | null> {
   }
   const fg = await Location.getForegroundPermissionsAsync();
   if (fg.status !== 'granted') return null;
+  // 安卓优先用原生定位（绕开 GMS），荣耀/华为等机型的唯一可行路径
+  if (hasNativeLocation()) {
+    const c = await getNativePosition(6000);
+    if (c) return await sampleFromCoords(c);
+  }
   try {
     const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Highest });
     return await toSample(loc);
@@ -202,12 +234,28 @@ async function publishMyLocation(sample: LocationSample): Promise<void> {
  * 策略：Highest 失败 → Balanced → Low → 最后一次已知位置，逐级兜底，确保一定能拿到坐标。
  * 每一级失败都记录到 lastLocateError，诊断面板可直接看到卡在哪一级。
  */
-export async function getBestPosition(): Promise<Location.LocationObject | null> {
+export async function getBestPosition(): Promise<Location.LocationObject | NativeCoords | null> {
   const fg = await Location.getForegroundPermissionsAsync();
   if (fg.status !== 'granted') {
     lastLocateError = '定位权限未授予';
     return null;
   }
+
+  // ── 安卓：优先用原生 LocationManager（绕开 GMS）——
+  // 国行荣耀/华为无 GMS，expo-location 会报 SERVICE_INVALID 永远拿不到坐标。
+  // 原生模块先读 lastKnown 再等实时 fix，超时也有缓存兜底，是这些机型唯一可行的取位路径。
+  if (hasNativeLocation()) {
+    const c = await getNativePosition(8000);
+    if (c) {
+      lastLocateError = null;
+      return c;
+    }
+    lastLocateError = '原生定位（LocationManager）未能取得有效坐标';
+    // 原生也失败就不再走 expo（无 GMS 必然失败），直接返回 null 交给上层提示
+    return null;
+  }
+
+  // ── iOS / 无原生模块：走 expo-location 多级降级 ──
   const levels: Array<[string, Location.Accuracy]> = [
     ['Highest', Location.Accuracy.Highest],
     ['Balanced', Location.Accuracy.Balanced],
@@ -254,7 +302,8 @@ export async function publishCurrentLocationOnce(): Promise<void> {
       return;
     }
     // 直接写库，不走 handling 锁，保证一定发出去
-    await publishMyLocation(await toSample(loc));
+    const sample = 'coords' in loc ? await toSample(loc as Location.LocationObject) : await sampleFromCoords(loc as NativeCoords);
+    await publishMyLocation(sample);
   } catch (e) {
     lastPublishError = `上报异常：${e instanceof Error ? e.message : String(e)}`;
     console.warn('[同行] 主动上报位置失败:', e);
@@ -286,20 +335,34 @@ async function collectDeviceState(): Promise<{ battery: number | null; network: 
 }
 
 async function toSample(loc: Location.LocationObject): Promise<LocationSample> {
+  return sampleFromCoords({
+    latitude: loc.coords.latitude,
+    longitude: loc.coords.longitude,
+    accuracy: loc.coords.accuracy ?? 0,
+    altitude: loc.coords.altitude ?? 0,
+    timestamp: loc.timestamp,
+    provider: 'expo',
+    speed: 0,
+  });
+}
+
+/** 原生坐标（GMS-free）→ LocationSample，与 toSample 共用采集逻辑 */
+async function sampleFromCoords(c: NativeCoords): Promise<LocationSample> {
   const [{ battery, network }, myMood] = await Promise.all([
     collectDeviceState(),
     getMyMood(),
   ]);
   return {
-    latitude: loc.coords.latitude,
-    longitude: loc.coords.longitude,
-    accuracy: loc.coords.accuracy,
-    altitude: loc.coords.altitude,
+    latitude: c.latitude,
+    longitude: c.longitude,
+    accuracy: c.accuracy,
+    altitude: c.altitude,
     // speed 字段复合编码「网络+心情」（情侣场景不展示真实速度），电量走 batteryLevel
     speed: encodeNetworkMood(network, myMood.mood),
     batteryLevel: battery,
     network,
-    recordedAt: loc.timestamp,
+    // 原生时间戳来自 LocationManager（毫秒），expo 也是毫秒，口径一致
+    recordedAt: c.timestamp,
   };
 }
 
@@ -419,5 +482,6 @@ export async function refreshPartnerSnapshot(): Promise<PartnerSnapshot | null> 
 export async function publishMoodNow(): Promise<void> {
   const loc = await getBestPosition();
   if (!loc) return;
-  await publishMyLocation(await toSample(loc));
+  const sample = 'coords' in loc ? await toSample(loc as Location.LocationObject) : await sampleFromCoords(loc as NativeCoords);
+  await publishMyLocation(sample);
 }

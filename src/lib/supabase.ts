@@ -1,5 +1,6 @@
 import 'react-native-url-polyfill/auto';
 import * as ExpoLocation from 'expo-location';
+import { Platform, NativeModules } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient, type RealtimePostgresChangesPayload } from '@supabase/supabase-js';
@@ -214,25 +215,46 @@ export async function probeWriteLocation(): Promise<{ ok: boolean; error?: strin
   if (!uid) return { ok: false, error: '未登录' };
   let lat: number | null = null;
   let lng: number | null = null;
-  try {
-    for (const acc of [ExpoLocation.LocationAccuracy.Highest, ExpoLocation.LocationAccuracy.Balanced, ExpoLocation.LocationAccuracy.Low]) {
-      try {
-        const loc = await ExpoLocation.getCurrentPositionAsync({ accuracy: acc });
-        if (loc?.coords && Number.isFinite(loc.coords.latitude)) {
-          lat = loc.coords.latitude; lng = loc.coords.longitude; break;
+
+  // 安卓优先用原生 LocationManager（绕开 GMS），拿不到就不再写测试数据，
+  // 避免把 (0,0) 写进 locations 表导致地图显示在非洲几内亚湾。
+  if (Platform.OS === 'android') {
+    try {
+      const nativeMod = (NativeModules as any)?.NativeLocation;
+      if (nativeMod) {
+        const c = await nativeMod.getCurrentPosition(8000);
+        if (c && Number.isFinite(c.latitude) && Number.isFinite(c.longitude)
+            && !(Math.abs(c.latitude) < 0.01 && Math.abs(c.longitude) < 0.01)) {
+          lat = c.latitude; lng = c.longitude;
         }
-      } catch {}
-    }
-    if (lat == null || lng == null) {
-      const cached = await ExpoLocation.getLastKnownPositionAsync({ maxAge: 10 * 60_000 });
-      if (cached) { lat = cached.coords.latitude; lng = cached.coords.longitude; }
-    }
-  } catch (e) {
-    return { ok: false, error: '取定位失败：' + (e instanceof Error ? e.message : String(e)) };
+      }
+    } catch {}
   }
   if (lat == null || lng == null) {
-    // 连定位都拿不到时，用一个明显的测试坐标验证「纯写入」通不通
-    lat = 0; lng = 0;
+    try {
+      for (const acc of [ExpoLocation.LocationAccuracy.Highest, ExpoLocation.LocationAccuracy.Balanced, ExpoLocation.LocationAccuracy.Low]) {
+        try {
+          const loc = await ExpoLocation.getCurrentPositionAsync({ accuracy: acc });
+          if (loc?.coords && Number.isFinite(loc.coords.latitude)
+              && !(Math.abs(loc.coords.latitude) < 0.01 && Math.abs(loc.coords.longitude) < 0.01)) {
+            lat = loc.coords.latitude; lng = loc.coords.longitude; break;
+          }
+        } catch {}
+      }
+      if (lat == null || lng == null) {
+        const cached = await ExpoLocation.getLastKnownPositionAsync({ maxAge: 10 * 60_000 });
+        if (cached && Number.isFinite(cached.coords.latitude)
+            && !(Math.abs(cached.coords.latitude) < 0.01 && Math.abs(cached.coords.longitude) < 0.01)) {
+          lat = cached.coords.latitude; lng = cached.coords.longitude;
+        }
+      }
+    } catch (e) {
+      return { ok: false, error: '取定位失败：' + (e instanceof Error ? e.message : String(e)) };
+    }
+  }
+  // 关键：绝不再用 (0,0) 兜底写库——那会污染历史位置，让地图显示到非洲。
+  if (lat == null || lng == null) {
+    return { ok: false, error: '取不到有效坐标，未写入测试数据（避免 (0,0) 污染）' };
   }
   const payload = {
     user_id: uid,
@@ -248,14 +270,21 @@ export async function probeWriteLocation(): Promise<{ ok: boolean; error?: strin
 }
 
 export async function getLatestLocation(userId: string): Promise<LocationRow | null> {
+  // 取最近若干条，跳过 (0,0) 脏数据（旧版写库自检曾把测试坐标写进表里，
+  // 会导致地图显示到非洲几内亚湾）。取第一条坐标有效的记录。
   const { data } = await supabase
     .from('locations')
     .select('*')
     .eq('user_id', userId)
     .order('recorded_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  return data as LocationRow | null;
+    .limit(8);
+  if (!data || data.length === 0) return null;
+  const rows = data as LocationRow[];
+  const valid = rows.find(
+    (r) => r.latitude != null && r.longitude != null
+      && !(Math.abs(r.latitude) < 0.01 && Math.abs(r.longitude) < 0.01),
+  );
+  return valid ?? rows[0];
 }
 
 /**
