@@ -35,20 +35,27 @@ export default function AnniversariesScreen() {
   const [showAdd, setShowAdd] = useState(false);
 
   useEffect(() => {
+    let alive = true;
     // 先读本地缓存秒开，再从云端拉取共享数据覆盖（一人设置两人显示）
-    loadAnniversaries().then(setList).catch(() => {});
-    getTogetherDate().then(setTogether).catch(() => {});
+    // 所有 setList 前一律过滤，保证只有结构完整的条目进入渲染
+    const safeList = (arr: unknown): Anniversary[] =>
+      Array.isArray(arr)
+        ? arr.filter((x): x is Anniversary => !!x && typeof x === 'object' && typeof (x as any).date === 'string')
+        : [];
+    loadAnniversaries().then((v) => { if (alive) setList(safeList(v)); }).catch(() => {});
+    getTogetherDate().then((v) => { if (alive) setTogether(v); }).catch(() => {});
     void syncFromCloud().then((data) => {
-      if (!data) return;
-      setList(data.list);
+      if (!data || !alive) return;
+      setList(safeList(data.list));
       setTogether(data.together);
     }).catch(() => {});
     // 对方改动时自动刷新
     const unsub = subscribeRemote((data) => {
-      setList(data.list);
+      if (!alive) return;
+      setList(safeList(data.list));
       setTogether(data.together);
     });
-    return () => unsub();
+    return () => { alive = false; try { unsub(); } catch {} };
   }, []);
 
   const togetherDays = daysTogether(together);
@@ -69,15 +76,19 @@ export default function AnniversariesScreen() {
       date: editing.date,
       repeatYearly: editing.repeatYearly,
     };
-    let next: Anniversary[];
-    if (editing.id) {
-      next = await updateAnniversary(editing.id, payload);
-    } else {
-      next = await addAnniversary(payload);
+    try {
+      let next: Anniversary[];
+      if (editing.id) {
+        next = await updateAnniversary(editing.id, payload);
+      } else {
+        next = await addAnniversary(payload);
+      }
+      setList(Array.isArray(next) ? next : []);
+      setEditing(null);
+      setShowAdd(false);
+    } catch {
+      Alert.alert('保存失败', '没能保存这个纪念日，请稍后再试');
     }
-    setList(next);
-    setEditing(null);
-    setShowAdd(false);
   };
 
   const handleDelete = (a: Anniversary) => {
@@ -87,11 +98,56 @@ export default function AnniversariesScreen() {
         text: '删除',
         style: 'destructive',
         onPress: async () => {
-          const next = await removeAnniversary(a.id);
-          setList(next);
+          try {
+            const next = await removeAnniversary(a.id);
+            setList(Array.isArray(next) ? next : []);
+          } catch {
+            Alert.alert('删除失败', '没能删除这个纪念日，请稍后再试');
+          }
         },
       },
     ]);
+  };
+
+  // 单行渲染加保护：即使某条数据异常，也只影响这一行，不会拖垮整个页面
+  const renderItem = (a: Anniversary, idx: number) => {
+    try {
+      if (!a || typeof a !== 'object' || typeof a.date !== 'string') return null;
+      const c = countdown(a);
+      return (
+        <View key={a.id || `anniv-${idx}`} style={styles.itemCard}>
+          <View style={styles.itemTop}>
+            <Text style={styles.itemEmoji}>{typeof a.emoji === 'string' ? a.emoji : '💕'}</Text>
+            <View style={styles.itemBody}>
+              <Text style={styles.itemTitle}>{typeof a.title === 'string' ? a.title : '未命名'}</Text>
+              <Text style={styles.itemDate}>
+                {a.date} · {a.repeatYearly ? '每年重复' : '仅一次'}
+              </Text>
+            </View>
+            <TouchableOpacity
+              onPress={() => { setEditing({ ...a }); setShowAdd(true); }}
+              style={styles.iconBtn}
+            >
+              <Ionicons name="create-outline" size={18} color={theme.colors.textSub} />
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => handleDelete(a)} style={styles.iconBtn}>
+              <Ionicons name="trash-outline" size={18} color={theme.colors.orange} />
+            </TouchableOpacity>
+          </View>
+          {c ? (
+            <View style={styles.countBadge}>
+              <Text style={[styles.countText, c.days === 0 && styles.countToday]}>
+                {c.label}
+              </Text>
+            </View>
+          ) : (
+            <Text style={styles.noDate}>未设置日期</Text>
+          )}
+        </View>
+      );
+    } catch {
+      return null;
+    }
   };
 
   const [togetherDraft, setTogetherDraft] = useState<string | null>(null);
@@ -103,9 +159,13 @@ export default function AnniversariesScreen() {
       Alert.alert('日期格式不对', '请按 年-月-日 填写，例如 2024-05-20');
       return;
     }
-    await setTogetherDate(v);
-    setTogether(v);
-    setTogetherDraft(null);
+    try {
+      await setTogetherDate(v);
+      setTogether(v);
+      setTogetherDraft(null);
+    } catch {
+      Alert.alert('保存失败', '没能保存在一起日期，请稍后再试');
+    }
   };
 
   return (
@@ -154,40 +214,7 @@ export default function AnniversariesScreen() {
           </View>
         )}
 
-        {list.map((a) => {
-          const c = countdown(a);
-          return (
-            <View key={a.id} style={styles.itemCard}>
-              <View style={styles.itemTop}>
-                <Text style={styles.itemEmoji}>{a.emoji}</Text>
-                <View style={styles.itemBody}>
-                  <Text style={styles.itemTitle}>{a.title}</Text>
-                  <Text style={styles.itemDate}>
-                    {a.date} · {a.repeatYearly ? '每年重复' : '仅一次'}
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  onPress={() => { setEditing({ ...a }); setShowAdd(true); }}
-                  style={styles.iconBtn}
-                >
-                  <Ionicons name="create-outline" size={18} color={theme.colors.textSub} />
-                </TouchableOpacity>
-                <TouchableOpacity onPress={() => handleDelete(a)} style={styles.iconBtn}>
-                  <Ionicons name="trash-outline" size={18} color={theme.colors.orange} />
-                </TouchableOpacity>
-              </View>
-              {c ? (
-                <View style={styles.countBadge}>
-                  <Text style={[styles.countText, c.days === 0 && styles.countToday]}>
-                    {c.label}
-                  </Text>
-                </View>
-              ) : (
-                <Text style={styles.noDate}>未设置日期</Text>
-              )}
-            </View>
-          );
-        })}
+        {list.map((a, idx) => renderItem(a, idx))}
 
         <View style={styles.footNote}>
           <Ionicons name="information-circle-outline" size={15} color={theme.colors.textSub} />
