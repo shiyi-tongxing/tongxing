@@ -26,7 +26,10 @@ export default function PairScreen() {
 
   useEffect(() => {
     getMyProfile().then((p) => setMyCode(p?.pairing_code ?? '')).catch(() => {});
-  }, []);
+    // 进入配对页时主动重新拉取资料：若对方刚用我的邀请码绑定了我，
+    // 这里能立刻同步过来，界面显示「已绑定」而不是让 TA 重复输入。
+    void reloadProfile();
+  }, [reloadProfile]);
 
   const handleCopy = async () => {
     await Clipboard.setString(myCode);
@@ -48,7 +51,17 @@ export default function PairScreen() {
         { text: '知道了', onPress: () => router.back() },
       ]);
     } catch (e: any) {
-      Alert.alert('配对失败', e.message ?? '请稍后重试');
+      const msg = e.message ?? '请稍后重试';
+      // 「已经绑定」说明服务端其实已经配对好了（通常是对方刚用我的码绑了我）。
+      // 此时重新拉取资料同步界面，并提示用户无需再操作。
+      if (msg.includes('已经') || msg.includes('绑定') || msg.includes('ALREADY')) {
+        void reloadProfile();
+        Alert.alert('你们已经绑定啦 💕', '资料已自动同步，返回首页即可看到对方位置', [
+          { text: '返回首页', onPress: () => router.back() },
+        ]);
+      } else {
+        Alert.alert('配对失败', msg);
+      }
     } finally {
       setBusy(false);
     }

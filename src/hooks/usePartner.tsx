@@ -14,6 +14,7 @@ import {
   getPartnerProfile,
   getRecentStays,
   subscribePartner,
+  subscribeMyProfile,
 } from '@/lib/supabase';
 import {
   isBackgroundPermissionGranted,
@@ -64,6 +65,7 @@ export function PartnerProvider({ children }: { children: React.ReactNode }) {
   const [permissionGranted, setPermissionGranted] = useState(false);
   const [tracking, setTracking] = useState(false);
   const unsubscribeRef = useRef<(() => void) | null>(null);
+  const unsubscribeSelfRef = useRef<(() => void) | null>(null);
   const demoRef = useRef(isDemoMode());
   const lastPublishRef = useRef(0);
 
@@ -102,6 +104,22 @@ export function PartnerProvider({ children }: { children: React.ReactNode }) {
     setProfile(me);
     const id = me?.partner_id ?? (await getPartnerId());
     setPartnerId(id ?? null);
+
+    // 关键修复：订阅「自己的资料」变化。
+    // 配对是双向的——对方输入我的邀请码时，服务端会改我的 partner_id，
+    // 若只订阅伴侣、不订阅自己，被动方界面会一直卡在「未绑定」。
+    // 一旦自己的 partner_id 变化（被绑定 / 被解绑），立即重新拉取整套状态。
+    if (me?.id) {
+      unsubscribeSelfRef.current?.();
+      const myIdAtLoad = me.id;
+      const partnerIdAtLoad = me.partner_id ?? null;
+      unsubscribeSelfRef.current = subscribeMyProfile(myIdAtLoad, (row) => {
+        if ((row.partner_id ?? null) !== partnerIdAtLoad) {
+          void reloadProfile();
+        }
+      });
+    }
+
     if (id) {
       await saveSession(me?.id ?? '', id);
       const p = await getPartnerProfile(id);
@@ -114,6 +132,8 @@ export function PartnerProvider({ children }: { children: React.ReactNode }) {
       });
     } else {
       setPartner(null);
+      unsubscribeRef.current?.();
+      unsubscribeRef.current = null;
     }
     await refresh();
   }, [refresh]);
@@ -171,17 +191,22 @@ export function PartnerProvider({ children }: { children: React.ReactNode }) {
       mounted = false;
       if (demoRef.current) stopDemoMode();
       unsubscribeRef.current?.();
+      unsubscribeSelfRef.current?.();
       stopForegroundTracking();
     };
   }, [reloadProfile, reloadSettings]);
 
-  // 从后台切回前台时自动刷新
+  // 从后台切回前台时自动刷新：除了位置和停留，也重新拉取自己的资料，
+  // 避免后台休眠期间漏掉「对方刚绑定/解绑」的实时事件导致界面不同步。
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void refresh();
+      if (state === 'active') {
+        void refresh();
+        void reloadProfile();
+      }
     });
     return () => sub.remove();
-  }, [refresh]);
+  }, [refresh, reloadProfile]);
 
   const value = useMemo<PartnerContextValue>(
     () => ({

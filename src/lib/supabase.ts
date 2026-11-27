@@ -308,6 +308,26 @@ export interface PartnerEvents {
   onProfile?: (row: Profile) => void;
 }
 
+/**
+ * 订阅「自己的资料」变化。
+ * 配对是双向写库：对方输入我的邀请码时，服务端会改我的 profiles.partner_id，
+ * 但我这个 App 不会自动知道 → 界面卡在「未绑定」。订阅自己资料即可实时感知。
+ */
+export function subscribeMyProfile(userId: string, onProfile: (row: Profile) => void): () => void {
+  const channel = supabase.channel(`my-profile-${userId}`);
+  channel.on(
+    'postgres_changes',
+    { event: 'UPDATE', schema: 'public', table: 'profiles', filter: `id=eq.${userId}` },
+    (payload: RealtimePostgresChangesPayload<Record<string, unknown>>) => {
+      onProfile(payload.new as Profile);
+    },
+  );
+  channel.subscribe();
+  return () => {
+    supabase.removeChannel(channel).catch(() => {});
+  };
+}
+
 /** 订阅伴侣的位置/停留/资料变化，返回取消订阅函数 */
 export function subscribePartner(partnerId: string, events: PartnerEvents): () => void {
   const channel = supabase.channel(`partner-${partnerId}`);
