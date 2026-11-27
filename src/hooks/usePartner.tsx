@@ -50,6 +50,8 @@ interface PartnerContextValue {
   enableTracking: () => Promise<void>;
   reloadProfile: () => Promise<void>;
   reloadSettings: () => Promise<void>;
+  /** 配对成功后立即双向同步：强制上报自己的位置 + 多次刷新对方快照 */
+  syncOnPair: () => Promise<void>;
 }
 
 const PartnerContext = createContext<PartnerContextValue | null>(null);
@@ -114,7 +116,11 @@ export function PartnerProvider({ children }: { children: React.ReactNode }) {
       const myIdAtLoad = me.id;
       const partnerIdAtLoad = me.partner_id ?? null;
       unsubscribeSelfRef.current = subscribeMyProfile(myIdAtLoad, (row) => {
-        if ((row.partner_id ?? null) !== partnerIdAtLoad) {
+        const newPartnerId = row.partner_id ?? null;
+        if (newPartnerId !== partnerIdAtLoad) {
+          // 被动方：对方刚用我的邀请码绑定了我。
+          // 立刻强制上报一次自己的位置（绕过 30 秒节流），让主动方马上能看到我。
+          if (newPartnerId) void publishCurrentLocationOnce();
           void reloadProfile();
         }
       });
@@ -141,6 +147,23 @@ export function PartnerProvider({ children }: { children: React.ReactNode }) {
   const reloadSettings = useCallback(async () => {
     setSettings(await loadSettings());
   }, []);
+
+  /**
+   * 配对成功后的立即双向同步。
+   * 关键：刷新对方位置必须等双方都把位置写进数据库之后才有意义。
+   * 因此：① 先强制上报自己（绕过 refresh 里 30 秒节流，对方才能马上看到我）；
+   *      ② 多次延迟重读对方快照，覆盖「对方 App 收到订阅事件→上报→我读到」的时间差。
+   */
+  const syncOnPair = useCallback(async () => {
+    // ① 强制上报自己一次，不依赖 30 秒节流
+    void publishCurrentLocationOnce();
+    // ② 立刻读一次 + 延迟重读两次，确保对方上报后能尽快显示
+    await refresh();
+    await new Promise((r) => setTimeout(r, 1200));
+    await refresh();
+    await new Promise((r) => setTimeout(r, 2000));
+    await refresh();
+  }, [refresh]);
 
   const enableTracking = useCallback(async () => {
     if (demoRef.current) {
@@ -223,10 +246,11 @@ export function PartnerProvider({ children }: { children: React.ReactNode }) {
       enableTracking,
       reloadProfile,
       reloadSettings,
+      syncOnPair,
     }),
     [
       loading, profile, partner, partnerId, snapshot, stays, settings,
-      permissionGranted, tracking, refresh, enableTracking, reloadProfile, reloadSettings,
+      permissionGranted, tracking, refresh, enableTracking, reloadProfile, reloadSettings, syncOnPair,
     ],
   );
 

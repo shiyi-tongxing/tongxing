@@ -19,7 +19,7 @@ import { usePartner } from '@/hooks/usePartner';
 import { savePartnerMeta } from '@/lib/session';
 
 export default function PairScreen() {
-  const { partner, partnerId, reloadProfile } = usePartner();
+  const { partner, partnerId, reloadProfile, syncOnPair } = usePartner();
   const [myCode, setMyCode] = useState<string>('');
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
@@ -47,7 +47,9 @@ export default function PairScreen() {
       const p = await getPartnerProfile(newPartnerId);
       await savePartnerMeta(p?.display_name ?? 'TA', p?.avatar_emoji ?? '❤️');
       await reloadProfile();
-      Alert.alert('配对成功 💕', '现在你们可以互相看到位置和停留时间了', [
+      // 立即双向同步：强制上报自己 + 多次重读对方位置，双方不用等 30 秒或重开就能互见
+      void syncOnPair();
+      Alert.alert('配对成功 💕', '正在同步位置，几秒后回到首页即可看到对方', [
         { text: '知道了', onPress: () => router.back() },
       ]);
     } catch (e: any) {
