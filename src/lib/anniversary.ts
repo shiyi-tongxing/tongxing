@@ -8,6 +8,9 @@
  * - 数据存在 Supabase couple_anniversaries 表，一对情侣共享同一行：
  *   「一个人设置，两个人一起显示」。AsyncStorage 仅作缓存 / 离线回退。
  * - 每次本地改动自动推到云端；进入页面 / 收到实时订阅时从云端拉取覆盖本地。
+ *
+ * v25 修复：所有外部数据（云端 / 本地缓存）统一经过 sanitize 清洗，
+ * 杜绝 null / 字段缺失 / 类型错误的脏数据进入 state 导致渲染崩溃闪退。
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getCoupleAnniversaries, saveCoupleAnniversaries, subscribeCoupleAnniversaries } from './supabase';
@@ -48,7 +51,8 @@ function todayStart(): Date {
   return d;
 }
 
-function parseDate(s: string): Date | null {
+function parseDate(s: unknown): Date | null {
+  if (typeof s !== 'string') return null;
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
   if (!m) return null;
   const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
@@ -57,19 +61,47 @@ function parseDate(s: string): Date | null {
 }
 
 function fmt(d: Date): string {
+  if (!(d instanceof Date) || Number.isNaN(d.getTime())) return '';
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
 }
 
-/** 读取所有纪念日 */
+/** 校验并规范化单条纪念日数据，脏数据一律返回 null */
+function sanitizeAnniversary(x: unknown): Anniversary | null {
+  if (!x || typeof x !== 'object') return null;
+  const o = x as Record<string, unknown>;
+  const id = typeof o.id === 'string' && o.id ? o.id : uid();
+  const title = typeof o.title === 'string' ? o.title : '';
+  const emoji = typeof o.emoji === 'string' && o.emoji ? o.emoji : '💕';
+  const date = typeof o.date === 'string' ? o.date : '';
+  const repeatYearly = o.repeatYearly === true;
+  return { id, title, emoji, date, repeatYearly };
+}
+
+/** 批量清洗列表：过滤 null / 非对象 / 重复 id，确保渲染绝对安全 */
+function sanitizeList(input: unknown): Anniversary[] {
+  if (!Array.isArray(input)) return [];
+  const seen = new Set<string>();
+  const out: Anniversary[] = [];
+  for (const raw of input) {
+    const a = sanitizeAnniversary(raw);
+    if (!a) continue;
+    if (seen.has(a.id)) a.id = uid();
+    seen.add(a.id);
+    out.push(a);
+  }
+  return out;
+}
+
+/** 读取所有纪念日（自动过滤历史脏数据） */
 export async function loadAnniversaries(): Promise<Anniversary[]> {
   try {
     const raw = await AsyncStorage.getItem(KEY);
     if (!raw) return [];
     const arr = JSON.parse(raw);
-    return Array.isArray(arr) ? arr : [];
+    return sanitizeList(arr);
   } catch {
     return [];
   }
@@ -77,9 +109,10 @@ export async function loadAnniversaries(): Promise<Anniversary[]> {
 
 /** 覆盖保存所有纪念日（同时推送到云端共享） */
 export async function saveAnniversaries(list: Anniversary[]): Promise<void> {
-  await AsyncStorage.setItem(KEY, JSON.stringify(list));
+  const clean = sanitizeList(list);
+  await AsyncStorage.setItem(KEY, JSON.stringify(clean));
   const together = await getTogetherDate();
-  void saveCoupleAnniversaries(together, list as unknown[]);
+  void saveCoupleAnniversaries(together, clean as unknown[]);
 }
 
 export async function addAnniversary(a: Omit<Anniversary, 'id'>): Promise<Anniversary[]> {
@@ -103,10 +136,11 @@ export async function removeAnniversary(id: string): Promise<Anniversary[]> {
   return next;
 }
 
-/** 在一起日期 */
+/** 在一起日期（始终返回合法 YYYY-MM-DD 字符串或 null） */
 export async function getTogetherDate(): Promise<string | null> {
   try {
-    return await AsyncStorage.getItem(TOGETHER_KEY);
+    const v = await AsyncStorage.getItem(TOGETHER_KEY);
+    return v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null;
   } catch {
     return null;
   }
@@ -120,16 +154,16 @@ export async function setTogetherDate(date: string): Promise<void> {
 
 /** 在一起已天数 */
 export function daysTogether(dateStr: string | null): number | null {
-  if (!dateStr) return null;
+  if (typeof dateStr !== 'string' || !dateStr) return null;
   const start = parseDate(dateStr);
   if (!start) return null;
   const diff = Math.floor((todayStart().getTime() - start.getTime()) / 86400000);
-  return diff;
+  return Number.isFinite(diff) ? diff : null;
 }
 
-/** 计算某个纪念日的倒计时 */
-export function countdown(a: Anniversary): CountdownResult | null {
-  if (!a.date) return null;
+/** 计算某个纪念日的倒计时（任何异常输入都安全返回 null） */
+export function countdown(a: Anniversary | null | undefined): CountdownResult | null {
+  if (!a || typeof a !== 'object' || !a.date) return null;
   const base = parseDate(a.date);
   if (!base) return null;
   const today = todayStart();
@@ -142,7 +176,9 @@ export function countdown(a: Anniversary): CountdownResult | null {
       target.setHours(0, 0, 0, 0);
     }
   }
+  if (Number.isNaN(target.getTime())) return null;
   const days = Math.round((target.getTime() - today.getTime()) / 86400000);
+  if (!Number.isFinite(days)) return null;
   let label: string;
   if (days === 0) label = '就是今天 🎉';
   else if (days > 0) label = `还有 ${days} 天`;
@@ -152,6 +188,7 @@ export function countdown(a: Anniversary): CountdownResult | null {
 
 /** 取出最近的一个倒计时（按距今天数绝对值由小到大，且未设置日期的忽略） */
 export function nearestAnniversary(list: Anniversary[]): { item: Anniversary; result: CountdownResult } | null {
+  if (!Array.isArray(list)) return null;
   const valid = list
     .map((a) => ({ item: a, result: countdown(a) }))
     .filter((x): x is { item: Anniversary; result: CountdownResult } => !!x.result);
@@ -172,8 +209,10 @@ export async function syncFromCloud(): Promise<{
 } | null> {
   const remote = await getCoupleAnniversaries();
   if (!remote) return null;
-  const list = (remote.items ?? []) as Anniversary[];
-  const together = remote.together;
+  const list = sanitizeList(remote.items);
+  const together = typeof remote.together === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(remote.together)
+    ? remote.together
+    : null;
   // 覆盖本地缓存，作为离线回退
   await AsyncStorage.setItem(KEY, JSON.stringify(list));
   if (together) await AsyncStorage.setItem(TOGETHER_KEY, together);
@@ -187,6 +226,6 @@ export function subscribeRemote(onChange: (data: {
   list: Anniversary[];
 }) => void): () => void {
   return subscribeCoupleAnniversaries(() => {
-    void syncFromCloud().then((data) => { if (data) onChange(data); });
+    void syncFromCloud().then((data) => { if (data) onChange(data); }).catch(() => {});
   });
 }
