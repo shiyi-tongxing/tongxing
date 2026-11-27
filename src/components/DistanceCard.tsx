@@ -32,7 +32,7 @@ export function DistanceCard({ snapshot }: Props) {
       try {
         let myLoc: Location.LocationObject | null = null;
         try {
-          myLoc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Low });
+          myLoc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Highest });
         } catch {}
         // 没有实时定位权限时，退回到快照里的直线距离做估算
         const fromLat = myLoc?.coords.latitude ?? 0;

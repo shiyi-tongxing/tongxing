@@ -59,6 +59,14 @@ export async function isBackgroundPermissionGranted(): Promise<boolean> {
 
 let foregroundSub: Location.LocationSubscription | null = null;
 
+/**
+ * 本机最后一次「成功上报」的高精度坐标。
+ * 用它算距离，与对方数据库里的坐标口径一致（双方都是各自上报的 Highest 坐标），
+ * 避免「算距离时临时再定位一次」带来的精度/时间差——这是两台手机挨在一起
+ * 却显示几十米误差的主因。
+ */
+let lastReportedSample: LocationSample | null = null;
+
 export async function startForegroundTracking(): Promise<void> {
   if (foregroundSub) return;
   const granted = await isBackgroundPermissionGranted();
@@ -126,12 +134,28 @@ export async function isBackgroundTrackingActive(): Promise<boolean> {
   return Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME);
 }
 
-/** 获取一次当前位置（用于首次进入地图） */
+/**
+ * 获取本机位置（用于算距离/进入地图）。
+ * 精度策略：优先返回刚刚成功上报的高精度坐标（与对方位置口径一致），
+ * 没有缓存时用 Highest 实时取一次——绝不再用 Balanced，否则两台手机挨在一起
+ * 也会因精度/时间差算出几十米误差。
+ */
 export async function getOneShotLocation(): Promise<LocationSample | null> {
+  // 缓存有效期 3 分钟：正常前台 15 秒上报一次，缓存始终是新鲜的高精度坐标；
+  // 若长时间上报失败则用实时定位兜底，避免拿旧坐标算距离。
+  if (lastReportedSample && Date.now() - lastReportedSample.recordedAt < 180_000) {
+    return lastReportedSample;
+  }
   const fg = await Location.getForegroundPermissionsAsync();
   if (fg.status !== 'granted') return null;
-  const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-  return toSample(loc);
+  try {
+    const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Highest });
+    return toSample(loc);
+  } catch {
+    // Highest 在室内偶尔取不到，退一步用 Balanced，总比没有强
+    const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+    return toSample(loc);
+  }
 }
 
 /** 最近一次上报的真实结果，供诊断面板展示（不再静默吞错） */
@@ -157,6 +181,8 @@ async function publishMyLocation(sample: LocationSample): Promise<void> {
     }
     lastPublishError = null;
     lastPublishOkAt = Date.now();
+    // 缓存这次成功上报的高精度坐标，供算距离时复用（与对方位置同口径）
+    lastReportedSample = sample;
     await processLocationSample(sample);
   } catch (e) {
     lastPublishError = e instanceof Error ? e.message : String(e);

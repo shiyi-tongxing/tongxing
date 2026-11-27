@@ -20,7 +20,9 @@ export function haversineDistance(
 /** 把米格式化成易读文案 */
 export function formatDistance(meters: number | null): string {
   if (meters == null) return '—';
-  if (meters < 1000) return `约 ${Math.round(meters)} 米`;
+  // 城市 GPS 即使高精度也有 10~30 米固有漂移，几十米内的精确数字反而误导。
+  if (meters < 30) return '就在身边 💕';
+  if (meters < 1000) return `约 ${Math.round(meters / 10) * 10} 米`;
   return `约 ${(meters / 1000).toFixed(1)} 公里`;
 }
 
