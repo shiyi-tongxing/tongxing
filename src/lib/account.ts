@@ -12,7 +12,14 @@ export interface AccountInfo {
   isEmailLinked: boolean;
 }
 
-/** 把 Supabase 英文错误转成中文提示 */
+/** 提交节流：避免用户连续点击导致触发 Supabase Auth 限流 */
+let lastLinkAttemptAt = 0;
+const LINK_THROTTLE_MS = 15_000;
+
+/** 把 Supabase 限流错误转成带可操作指引的中文提示 */
+const RATE_LIMIT_TIP =
+  '服务器限制了一次性发太多验证邮件（免费服务每小时 2 封）。请按顺序试：① 手机从 WiFi 切到流量（或反过来），30 秒后只点一次；② 还不行就等 1 小时后只点一次；③ 绑定成功后去邮箱点开确认邮件。全程不要连续点击。';
+
 function mapAuthError(msg: string): string {
   const m = msg.toLowerCase();
   if (m.includes('user already registered') || m.includes('already exists')) {
@@ -22,7 +29,15 @@ function mapAuthError(msg: string): string {
   if (m.includes('email not confirmed')) return '邮箱还没验证，请去邮箱点开验证邮件';
   if (m.includes('password should be at least')) return '密码太短，至少需要 6 位';
   if (m.includes('unable to validate email')) return '邮箱格式不正确';
-  if (m.includes('rate limit') || m.includes('too many')) return '操作太频繁，请稍后再试';
+  if (
+    m.includes('rate limit') ||
+    m.includes('too many') ||
+    m.includes('email sends') ||
+    m.includes('security purposes') ||
+    m.includes('429')
+  ) {
+    return RATE_LIMIT_TIP;
+  }
   if (m.includes('network') || m.includes('fetch')) return '网络异常，请检查网络后重试';
   return msg;
 }
@@ -49,14 +64,32 @@ export async function getAccountInfo(): Promise<AccountInfo> {
  * 前提：当前必须处于匿名登录态；若已绑定邮箱会报错。
  */
 export async function linkEmailToAccount(email: string, password: string): Promise<void> {
-  const info = await getAccountInfo();
-  if (!info.userId) await ensureSignedIn();
-  const { error } = await supabase.auth.updateUser({ email: email.trim(), password });
-  if (error) throw new Error(mapAuthError(error.message));
+  const now = Date.now();
+  if (now - lastLinkAttemptAt < LINK_THROTTLE_MS) {
+    const wait = Math.ceil((LINK_THROTTLE_MS - (now - lastLinkAttemptAt)) / 1000);
+    throw new Error(`请 ${wait} 秒后再点一次，连续提交会触发服务器限流。`);
+  }
+  lastLinkAttemptAt = now;
+  try {
+    const info = await getAccountInfo();
+    if (!info.userId) await ensureSignedIn();
+    const { error } = await supabase.auth.updateUser({ email: email.trim(), password });
+    if (error) throw new Error(mapAuthError(error.message));
+  } catch (e) {
+    // 失败后延长冷却，避免用户狂点把限流时间拖得更久
+    lastLinkAttemptAt = Date.now() + 30_000;
+    throw e;
+  }
 }
 
 /** 用邮箱密码登录（卸载重装后恢复老数据） */
 export async function signInWithEmail(email: string, password: string): Promise<void> {
+  const now = Date.now();
+  if (now - lastLinkAttemptAt < LINK_THROTTLE_MS) {
+    const wait = Math.ceil((LINK_THROTTLE_MS - (now - lastLinkAttemptAt)) / 1000);
+    throw new Error(`请 ${wait} 秒后再试，连续登录会触发服务器限流。`);
+  }
+  lastLinkAttemptAt = now;
   const { error } = await supabase.auth.signInWithPassword({
     email: email.trim(),
     password,
