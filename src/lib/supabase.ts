@@ -1,5 +1,6 @@
 import 'react-native-url-polyfill/auto';
 import * as SecureStore from 'expo-secure-store';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient, type RealtimePostgresChangesPayload } from '@supabase/supabase-js';
 import type { LocationRow, LocationSample, Profile, StayRow } from './types';
 import { mapPairError } from './types';
@@ -13,11 +14,37 @@ if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
   );
 }
 
-/** 用安全存储持久化登录态，避免每次打开重新登录 */
+/**
+ * 登录态持久化。
+ * 背景：iOS 侧载 App 重装 / 重新签名后，Keychain(SecureStore) 可能整段失效，
+ * 导致会话丢失 → 重新匿名登录 → user_id 变化 → 配对关系错乱（苹果看不到安卓）。
+ * 方案：双写 Keychain + AsyncStorage；读取时 Keychain 为空则回退 AsyncStorage。
+ * AsyncStorage 在覆盖安装（相同 bundle id）时数据保留，能保证账号 ID 稳定。
+ */
+const AUTH_KEY_PREFIX = 'sb-auth-';
 const secureStorage = {
-  getItem: (key: string) => SecureStore.getItemAsync(key),
-  setItem: (key: string, value: string) => SecureStore.setItemAsync(key, value),
-  removeItem: (key: string) => SecureStore.deleteItemAsync(key),
+  getItem: async (key: string): Promise<string | null> => {
+    try {
+      const secure = await SecureStore.getItemAsync(key);
+      if (secure) return secure;
+    } catch {}
+    try {
+      return await AsyncStorage.getItem(AUTH_KEY_PREFIX + key);
+    } catch {}
+    return null;
+  },
+  setItem: async (key: string, value: string): Promise<void> => {
+    await Promise.allSettled([
+      SecureStore.setItemAsync(key, value),
+      AsyncStorage.setItem(AUTH_KEY_PREFIX + key, value),
+    ]);
+  },
+  removeItem: async (key: string): Promise<void> => {
+    await Promise.allSettled([
+      SecureStore.deleteItemAsync(key),
+      AsyncStorage.removeItem(AUTH_KEY_PREFIX + key),
+    ]);
+  },
 };
 
 export const supabase = createClient(
