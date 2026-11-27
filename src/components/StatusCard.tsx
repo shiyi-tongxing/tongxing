@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { theme } from '@/theme';
 import { formatClock, formatDistance, formatDuration } from '@/lib/geo';
 import { networkLabel, MOOD_META } from '@/lib/types';
+import { useAddress } from '@/hooks/useAddress';
 import type { PartnerSnapshot } from '@/lib/types';
 
 interface Props {
@@ -12,6 +13,9 @@ interface Props {
 }
 
 export function StatusCard({ snapshot, onRefresh }: Props) {
+  // 需求1/6：把对方坐标解析成真实中文地址（省市区+街道），不再显示裸经纬度
+  const address = useAddress(snapshot?.latitude, snapshot?.longitude);
+
   if (!snapshot) {
     return (
       <View style={[styles.card, styles.empty]}>
@@ -78,8 +82,8 @@ export function StatusCard({ snapshot, onRefresh }: Props) {
       </View>
 
       <View style={styles.footer}>
-        <Text style={styles.footerText}>
-          更新于 {formatClock(snapshot.updatedAt)} · {snapshot.latitude.toFixed(4)}, {snapshot.longitude.toFixed(4)}
+        <Text style={styles.footerText} numberOfLines={2}>
+          更新于 {formatClock(snapshot.updatedAt)} · 📍 {address}
         </Text>
         {onRefresh && (
           <Text style={styles.refresh} onPress={onRefresh}>刷新</Text>

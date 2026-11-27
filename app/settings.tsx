@@ -27,7 +27,24 @@ export default function SettingsScreen() {
   } = usePartner();
   const [saving, setSaving] = useState(false);
   const [nameDraft, setNameDraft] = useState<string | null>(null);
+  const [savingAvatar, setSavingAvatar] = useState(false);
   const nativeWidget = isNativeWidgetAvailable();
+
+  // 需求5：头像 emoji 可选，保存到 profiles，对方能看到
+  const AVATARS = ['❤️', '😊', '🥰', '😍', '🐻', '🐰', '🐱', '🐶', '🌸', '🌙', '⭐', '🍀', '🔥', '💕', '🦊', '🐼'];
+
+  const pickAvatar = async (emoji: string) => {
+    if (savingAvatar || emoji === profile?.avatar_emoji) return;
+    setSavingAvatar(true);
+    try {
+      await updateMyProfile({ avatar_emoji: emoji });
+      await reloadProfile();
+    } catch (e: any) {
+      Alert.alert('保存失败', e.message);
+    } finally {
+      setSavingAvatar(false);
+    }
+  };
 
   const toggle = async (key: keyof typeof settings, value: boolean) => {
     await patchSettings({ [key]: value });
@@ -198,6 +215,19 @@ export default function SettingsScreen() {
               {saving ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.saveText}>保存</Text>}
             </TouchableOpacity>
           </View>
+          <Text style={[styles.nameLabel, { marginTop: 16 }]}>TA 看到的头像</Text>
+          <View style={styles.avatarRow}>
+            {AVATARS.map((emoji) => (
+              <TouchableOpacity
+                key={emoji}
+                style={[styles.avatarItem, emoji === profile?.avatar_emoji && styles.avatarItemActive]}
+                onPress={() => pickAvatar(emoji)}
+                disabled={savingAvatar}
+              >
+                <Text style={styles.avatarEmoji}>{emoji}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
         </View>
 
         <TouchableOpacity style={styles.dangerBtn} onPress={handleUnpair}>
@@ -242,6 +272,13 @@ const styles = StyleSheet.create({
   },
   saveBtn: { backgroundColor: theme.colors.primary, borderRadius: 10, paddingHorizontal: 18, justifyContent: 'center' },
   saveText: { color: '#fff', fontWeight: '600' },
+  avatarRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
+  avatarItem: {
+    width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: theme.colors.bg, borderWidth: 1, borderColor: theme.colors.border,
+  },
+  avatarItemActive: { backgroundColor: theme.colors.primaryLight, borderColor: theme.colors.primary, borderWidth: 2 },
+  avatarEmoji: { fontSize: 24 },
   dangerBtn: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
     marginHorizontal: 16, marginTop: 24, paddingVertical: 14,

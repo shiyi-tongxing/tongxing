@@ -17,6 +17,7 @@ import { getLocationTrail } from '@/lib/supabase';
 import { getPartnerId } from '@/lib/session';
 import { isDemoMode, makeDemoStays } from '@/lib/demo';
 import { encodeNetworkSpeed, decodeNetworkSpeed, networkLabel } from '@/lib/types';
+import { useAddress } from '@/hooks/useAddress';
 import type { LocationRow, StayRow } from '@/lib/types';
 
 const RANGES = [
@@ -24,6 +25,14 @@ const RANGES = [
   { label: '近 6 小时', hours: 6 },
   { label: '近 24 小时', hours: 24 },
 ];
+
+/** 需求9：轨迹途经点显示中文地址（而非经纬度） */
+function TrailCoordRow({ latitude, longitude }: { latitude: number; longitude: number }) {
+  const address = useAddress(latitude, longitude);
+  return (
+    <Text style={styles.timelineCoord} numberOfLines={1}>📍 {address}</Text>
+  );
+}
 
 export default function TrailScreen() {
   const { partner, refresh } = usePartner();
@@ -115,9 +124,7 @@ export default function TrailScreen() {
                       })}
                       {i === 0 ? '  · 最新' : ''}
                     </Text>
-                    <Text style={styles.timelineCoord}>
-                      {p.latitude?.toFixed(4)}, {p.longitude?.toFixed(4)}
-                    </Text>
+                    <TrailCoordRow latitude={p.latitude} longitude={p.longitude} />
                     <Text style={styles.timelineMeta}>
                       {p.battery_level != null ? `电量 ${p.battery_level}%` : ''}
                       {p.battery_level != null && decodeNetworkSpeed(p.speed) ? ' · ' : ''}

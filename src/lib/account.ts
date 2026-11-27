@@ -2,38 +2,48 @@
  * 账号与数据持久化
  * 核心：匿名账号可直接「升级」为邮箱账号，user id 不变 → 配对/位置/停留数据全部保留。
  * 卸载重装后用邮箱密码登录回到同一个 user id，数据自然恢复。
+ *
+ * Supabase 匿名升级必须分两步（官方要求 + 实测）：
+ *   ① updateUser({email}) 关联邮箱 → 发确认邮件 → 用户点确认链接
+ *   ② 邮箱确认后 updateUser({password}) 设置密码
+ * 不能一次传 email+password，否则报 "New password should be different from the old password"。
  */
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase, ensureSignedIn } from './supabase';
+
+const PENDING_PASSWORD_KEY = 'couplelocation.pending_password';
 
 export interface AccountInfo {
   userId: string | null;
   email: string | null;
   isAnonymous: boolean;
   isEmailLinked: boolean;
+  emailVerified: boolean;
 }
 
 /** 提交节流：避免用户连续点击导致触发 Supabase Auth 限流 */
 let lastLinkAttemptAt = 0;
-const LINK_THROTTLE_MS = 15_000;
+const LINK_THROTTLE_MS = 10_000;
 
-/** 把 Supabase 限流错误转成带可操作指引的中文提示 */
 const RATE_LIMIT_TIP =
-  '服务器限制了一次性发太多验证邮件（免费服务每小时 2 封）。请按顺序试：① 手机从 WiFi 切到流量（或反过来），30 秒后只点一次；② 还不行就等 1 小时后只点一次；③ 绑定成功后去邮箱点开确认邮件。全程不要连续点击。';
+  '服务器限制每小时最多发 2 封验证邮件，现在发太多了。请等 1 小时后只点一次；绑定成功后去邮箱点开确认邮件即可。';
 
 function mapAuthError(msg: string): string {
   const m = msg.toLowerCase();
-  if (m.includes('user already registered') || m.includes('already exists')) {
-    return '这个邮箱已经注册过了，请直接用「登录已有账号」';
+  if (m.includes('user already registered') || m.includes('already exists') || m.includes('already registered')) {
+    return '这个邮箱已经注册过了，请直接用「已有账号登录」恢复数据';
   }
-  if (m.includes('invalid login credentials')) return '邮箱或密码不对，请检查后重试';
-  if (m.includes('email not confirmed')) return '邮箱还没验证，请去邮箱点开验证邮件';
+  if (m.includes('invalid login credentials')) return '邮箱或密码不对。请确认：①邮箱是否绑定成功过 ②邮箱是否已点确认邮件 ③密码是否正确';
+  if (m.includes('email not confirmed')) return '邮箱还没验证，请先去邮箱点开确认邮件，再回来登录';
   if (m.includes('password should be at least')) return '密码太短，至少需要 6 位';
-  if (m.includes('unable to validate email')) return '邮箱格式不正确';
+  if (m.includes('different from the old password')) return '新密码不能和当前密码相同，请输入一个不同的密码';
+  if (m.includes('unable to validate email') || m.includes('email_address_invalid')) return '邮箱格式不正确，请换一个常用邮箱（如 QQ / 163 邮箱）';
   if (
     m.includes('rate limit') ||
     m.includes('too many') ||
     m.includes('email sends') ||
     m.includes('security purposes') ||
+    m.includes('over_email_send_rate_limit') ||
     m.includes('429')
   ) {
     return RATE_LIMIT_TIP;
@@ -47,7 +57,7 @@ export async function getAccountInfo(): Promise<AccountInfo> {
   const { data } = await supabase.auth.getUser();
   const user = data.user;
   if (!user) {
-    return { userId: null, email: null, isAnonymous: false, isEmailLinked: false };
+    return { userId: null, email: null, isAnonymous: false, isEmailLinked: false, emailVerified: false };
   }
   const meta: any = user.app_metadata ?? {};
   const isAnonymous = (user as any).is_anonymous === true || meta.provider === 'anonymous';
@@ -56,12 +66,14 @@ export async function getAccountInfo(): Promise<AccountInfo> {
     email: user.email ?? null,
     isAnonymous,
     isEmailLinked: !!user.email,
+    emailVerified: !!(user as any).email_confirmed_at,
   };
 }
 
 /**
- * 把当前匿名账号升级为邮箱账号（user id 不变，数据零丢失）。
- * 前提：当前必须处于匿名登录态；若已绑定邮箱会报错。
+ * 绑定邮箱第一步：关联邮箱并发送确认邮件（不改密码）。
+ * user id 不变，配对/位置数据全部保留。
+ * 成功后密码暂存本地，待邮箱确认后由 finishEmailLink 设置。
  */
 export async function linkEmailToAccount(email: string, password: string): Promise<void> {
   const now = Date.now();
@@ -71,15 +83,41 @@ export async function linkEmailToAccount(email: string, password: string): Promi
   }
   lastLinkAttemptAt = now;
   try {
-    const info = await getAccountInfo();
-    if (!info.userId) await ensureSignedIn();
-    const { error } = await supabase.auth.updateUser({ email: email.trim(), password });
+    if (!(await getAccountInfo()).userId) await ensureSignedIn();
+    // 关键修复：只传 email，不传 password。匿名账号已有临时密码，
+    // 同时传 password 会报 "New password should be different from the old password"。
+    const { error } = await supabase.auth.updateUser({ email: email.trim() });
     if (error) throw new Error(mapAuthError(error.message));
+    // 暂存密码，供邮箱确认后设置
+    await AsyncStorage.setItem(PENDING_PASSWORD_KEY, password);
   } catch (e) {
-    // 失败后延长冷却，避免用户狂点把限流时间拖得更久
     lastLinkAttemptAt = Date.now() + 30_000;
     throw e;
   }
+}
+
+/**
+ * 绑定邮箱第二步：用户点开确认邮件后调用，设置密码完成升级。
+ * 返回是否完成（若邮箱仍未确认则返回 false，提示继续等）。
+ */
+export async function finishEmailLink(): Promise<{ done: boolean; message: string }> {
+  // 刷新会话，拿到最新的邮箱验证状态
+  const { data: refreshed, error: refreshErr } = await supabase.auth.refreshSession();
+  if (refreshErr) throw new Error(mapAuthError(refreshErr.message));
+  const info = await getAccountInfo();
+  if (!info.email) throw new Error('还没有关联邮箱，请先完成第一步绑定');
+  if (!info.emailVerified) {
+    return { done: false, message: '邮箱还没确认，请先去邮箱点开确认邮件，再回来点这个按钮' };
+  }
+  const pending = await AsyncStorage.getItem(PENDING_PASSWORD_KEY);
+  if (!pending) {
+    // 没有暂存密码（比如 APP 被杀后重装）：直接认为绑定已完成，可用密码登录
+    return { done: true, message: '邮箱已确认，请直接用邮箱密码登录' };
+  }
+  const { error } = await supabase.auth.updateUser({ password: pending });
+  if (error) throw new Error(mapAuthError(error.message));
+  await AsyncStorage.removeItem(PENDING_PASSWORD_KEY);
+  return { done: true, message: '绑定完成，以后用这个邮箱密码登录即可恢复数据' };
 }
 
 /** 用邮箱密码登录（卸载重装后恢复老数据） */

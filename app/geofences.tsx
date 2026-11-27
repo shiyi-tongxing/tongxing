@@ -17,6 +17,7 @@ import {
   loadGeofences, addGeofence, removeGeofence,
 } from '@/lib/geofence';
 import type { Geofence } from '@/lib/types';
+import { useAddress } from '@/hooks/useAddress';
 
 const PRESETS = [
   { name: '家', emoji: '🏠' },
@@ -24,6 +25,11 @@ const PRESETS = [
   { name: '学校', emoji: '🏫' },
   { name: '常去的地方', emoji: '📍' },
 ];
+
+function CurrentAddress({ snapshot }: { snapshot: any }) {
+  const address = useAddress(snapshot?.latitude, snapshot?.longitude);
+  return <Text style={styles.currentCoord}>{snapshot ? `📍 ${address}` : '—'}</Text>;
+}
 
 export default function GeofencesScreen() {
   const { snapshot } = usePartner();
@@ -91,9 +97,7 @@ export default function GeofencesScreen() {
           <Text style={styles.currentEmoji}>📍</Text>
           <View style={styles.currentBody}>
             <Text style={styles.currentTitle}>{snapshot?.placeName ?? '位置更新中…'}</Text>
-            <Text style={styles.currentCoord}>
-              {snapshot ? `${snapshot.latitude.toFixed(4)}, ${snapshot.longitude.toFixed(4)}` : '—'}
-            </Text>
+            <CurrentAddress snapshot={snapshot} />
           </View>
         </View>
 

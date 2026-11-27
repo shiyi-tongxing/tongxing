@@ -55,30 +55,11 @@ export async function reverseGeocode(
   enabled: boolean,
 ): Promise<string | null> {
   if (!enabled) return null;
+  // 国内场景用高德逆地理（真实中文地址：省市区+街道），带缓存；
+  // formatAddress 内部已做 WGS-84→GCJ-02 转换与多级降级，失败会返回坐标串。
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 5000);
-    const res = await fetch(
-      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&accept-language=zh-CN&zoom=17`,
-      {
-        headers: {
-          'User-Agent': 'CoupleLocationApp/1.0 (location sharing for couples)',
-          'Accept-Language': 'zh-CN',
-        },
-        signal: controller.signal,
-      },
-    );
-    clearTimeout(timeout);
-    if (!res.ok) return fallback(lat, lon);
-    const json: any = await res.json();
-    const a = json.address ?? {};
-    const name =
-      a.road || a.pedestrian || a.footway || a.suburb || a.city_district ||
-      a.neighbourhood || a.village || a.town || a.city || a.county ||
-      (typeof json.display_name === 'string'
-        ? json.display_name.split(',').slice(0, 2).join('').trim()
-        : '');
-    return name || fallback(lat, lon);
+    const { formatAddress } = await import('./address');
+    return await formatAddress(lat, lon, true);
   } catch {
     return fallback(lat, lon);
   }

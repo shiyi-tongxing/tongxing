@@ -20,6 +20,8 @@ import { MoodBar } from '@/components/MoodBar';
 import { isDemoMode } from '@/lib/demo';
 import { runDiagnose } from '@/lib/diagnose';
 import { needsKeepAliveGuide, deviceModelLabel } from '@/lib/device';
+import { getMyMood } from '@/lib/mood';
+import { MOOD_META, type MoodKind } from '@/lib/types';
 import { Platform } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 
@@ -30,6 +32,24 @@ export default function HomeScreen() {
   } = usePartner();
   const [enabling, setEnabling] = useState(false);
   const [diagnosing, setDiagnosing] = useState(false);
+  // 需求3：点报平安后，把心情 emoji 传给地图，让地图弹出位置图标
+  // 带 nonce，保证同一心情再次点击也能重新触发图标动画
+  const [moodPin, setMoodPin] = useState<{ emoji: string; nonce: number } | null>(null);
+
+  React.useEffect(() => {
+    getMyMood().then((m) => {
+      if (m.mood !== 'none') setMoodPin({ emoji: MOOD_META[m.mood].emoji, nonce: Date.now() });
+    }).catch(() => {});
+  }, []);
+
+  const handleMoodSent = () => {
+    // 重新读取本机心情，触发地图图标弹出（nonce 保证同一心情再次点击也刷新）
+    getMyMood().then((m) => {
+      if (m.mood !== 'none') setMoodPin({ emoji: MOOD_META[m.mood as MoodKind].emoji, nonce: Date.now() });
+      else setMoodPin(null);
+    }).catch(() => {});
+    void refresh();
+  };
 
   const handleDiagnose = async () => {
     setDiagnosing(true);
@@ -112,9 +132,8 @@ export default function HomeScreen() {
         ) : (
           <>
             <StatusCard snapshot={snapshot} onRefresh={refresh} />
-            <PartnerMap snapshot={snapshot} />
+            <PartnerMap snapshot={snapshot} moodEmoji={moodPin} />
             <DistanceCard snapshot={snapshot} />
-            <MoodBar onSent={refresh} />
 
             <View style={styles.quickRow}>
               <TouchableOpacity style={styles.quickCard} onPress={() => router.push('/stays')}>
@@ -197,13 +216,35 @@ export default function HomeScreen() {
           </Text>
         </TouchableOpacity>
       </ScrollView>
+
+      {/* 需求2：报平安栏固定在屏幕底部，不随页面上下滚动 */}
+      {!!partnerId && (
+        <View style={styles.moodDock}>
+          <MoodBar onSent={handleMoodSent} />
+        </View>
+      )}
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: theme.colors.bg },
-  scroll: { paddingBottom: 36 },
+  scroll: { paddingBottom: 160 },
+  moodDock: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: theme.colors.bg,
+    paddingTop: 8,
+    paddingBottom: 10,
+    borderTopWidth: 1,
+    borderTopColor: theme.colors.border,
+    shadowColor: theme.colors.shadow,
+    shadowOpacity: 0.8,
+    shadowRadius: 10,
+    elevation: 10,
+  },
   demoBanner: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
     backgroundColor: '#FFF6E8', marginHorizontal: 16, marginTop: 10,

@@ -17,6 +17,7 @@ import { usePartner } from '@/hooks/usePartner';
 import {
   getAccountInfo,
   linkEmailToAccount,
+  finishEmailLink,
   signInWithEmail,
   updatePassword,
   signOutToAnonymous,
@@ -41,7 +42,7 @@ export default function AccountScreen() {
     setLoading(true);
     try {
       setInfo(demo
-        ? { userId: 'demo', email: null, isAnonymous: true, isEmailLinked: false }
+        ? { userId: 'demo', email: null, isAnonymous: true, isEmailLinked: false, emailVerified: false }
         : await getAccountInfo());
     } finally {
       setLoading(false);
@@ -60,17 +61,40 @@ export default function AccountScreen() {
     setBusy(true);
     try {
       if (mode === 'link') {
+        // 第一步：只关联邮箱并发送确认邮件（不设密码，避免报错）
         await linkEmailToAccount(email, password);
-        await reloadProfile();
-        Alert.alert('绑定成功', '数据已和这个邮箱绑定，以后卸载重装登录同一邮箱即可恢复', [
-          { text: '知道了', onPress: () => void load() },
-        ]);
+        Alert.alert(
+          '验证邮件已发送',
+          `已向 ${email.trim()} 发送确认邮件。请去邮箱点开确认链接，然后回来点「我已确认，完成绑定」。\n\n注意：免费服务每小时只发 2 封邮件，若提示发送过多请等 1 小时后再试。`,
+          [
+            { text: '稍后处理' },
+            { text: '我已确认，完成绑定', onPress: () => void doFinishLink() },
+          ],
+        );
       } else {
         await signInWithEmail(email, password);
         await reloadProfile();
         Alert.alert('登录成功', '已恢复你的账号数据', [
           { text: '好的', onPress: () => void load() },
         ]);
+      }
+    } catch (e: any) {
+      Alert.alert('操作失败', e.message ?? '请稍后重试');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // 邮箱确认后完成绑定第二步：设置密码、升级为正式账号
+  const doFinishLink = async () => {
+    setBusy(true);
+    try {
+      const r = await finishEmailLink();
+      if (r.done) {
+        await reloadProfile();
+        Alert.alert('绑定完成 ✓', r.message, [{ text: '好的', onPress: () => void load() }]);
+      } else {
+        Alert.alert('还没确认', r.message);
       }
     } catch (e: any) {
       Alert.alert('操作失败', e.message ?? '请稍后重试');
@@ -158,10 +182,19 @@ export default function AccountScreen() {
               </View>
               <View style={styles.infoRow}>
                 <Text style={styles.infoLabel}>账号状态</Text>
-                <View style={styles.badge}><Text style={styles.badgeText}>已保存 ✓</Text></View>
+                <View style={styles.badge}><Text style={styles.badgeText}>{info.emailVerified ? '已保存 ✓' : '待邮箱确认'}</Text></View>
               </View>
             </View>
 
+            {!info.emailVerified && (
+              <TouchableOpacity style={styles.btnOutlineWide} onPress={doFinishLink} disabled={busy}>
+                <Ionicons name="checkmark-done-outline" size={18} color={theme.colors.primary} />
+                <Text style={styles.btnOutlineText}>{busy ? '处理中…' : '我已点开确认邮件，完成绑定'}</Text>
+              </TouchableOpacity>
+            )}
+
+            {info.emailVerified && (
+              <>
             <Text style={styles.section}>修改密码</Text>
             <View style={styles.formCard}>
               <TextInput
@@ -184,6 +217,8 @@ export default function AccountScreen() {
                 <Text style={styles.btnOutlineText}>更新密码</Text>
               </TouchableOpacity>
             </View>
+              </>
+            )}
 
             <TouchableOpacity style={styles.btnDanger} onPress={handleSignOut} disabled={busy}>
               <Ionicons name="log-out-outline" size={18} color={theme.colors.red} />
@@ -300,6 +335,7 @@ const styles = StyleSheet.create({
   btnPrimary: { backgroundColor: theme.colors.primary, borderRadius: 24, paddingVertical: 14, alignItems: 'center', marginTop: 4 },
   btnPrimaryText: { color: '#fff', fontWeight: '700', fontSize: theme.font.md },
   btnOutline: { borderWidth: 1, borderColor: theme.colors.primary, borderRadius: 24, paddingVertical: 12, alignItems: 'center', marginTop: 4 },
+  btnOutlineWide: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderWidth: 1, borderColor: theme.colors.primary, borderRadius: 24, paddingVertical: 12, marginHorizontal: 16, marginBottom: 8 },
   btnOutlineText: { color: theme.colors.primary, fontWeight: '700' },
   infoCard: { backgroundColor: theme.colors.card, borderRadius: theme.radius.md, padding: 16, marginHorizontal: 16, marginBottom: 18 },
   infoRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 10 },

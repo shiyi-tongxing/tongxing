@@ -28,7 +28,6 @@ export function MomentsMap({ points }: Props) {
         originWhitelist={['*']}
         javaScriptEnabled
         domStorageEnabled
-        scrollEnabled={false}
         bounces={false}
         showsHorizontalScrollIndicator={false}
         showsVerticalScrollIndicator={false}
@@ -51,7 +50,7 @@ function buildHtml(points: MomentPoint[]): string {
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=6, user-scalable=yes" />
 <style>
 ${leafletCss}
 html, body, #map { margin:0; padding:0; width:100%; height:100%; overflow:hidden; background:#FCEEF2; }
@@ -68,7 +67,10 @@ html, body, #map { margin:0; padding:0; width:100%; height:100%; overflow:hidden
 <div id="map"></div>
 <script>${leafletJs}</script>
 <script>
-  var map = L.map('map', { zoomControl:true, attributionControl:false }).setView([${center[0]}, ${center[1]}], 13);
+  var map = L.map('map', {
+    zoomControl:true, attributionControl:false,
+    touchZoom:true, scrollWheelZoom:true, doubleClickZoom:true, boxZoom:true
+  }).setView([${center[0]}, ${center[1]}], 13);
   L.tileLayer('https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}', {
     subdomains: ['1','2','3','4'], maxZoom: 18, minZoom: 3
   }).addTo(map);
