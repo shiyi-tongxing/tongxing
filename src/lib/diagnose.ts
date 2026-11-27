@@ -86,6 +86,20 @@ export async function runDiagnose(): Promise<DiagResult> {
   } catch (e) {
     fgStatus = '读取失败';
   }
+
+  // —— 定位服务总开关 / provider 状态（荣耀机取不到坐标的根因排查）——
+  let providerInfo = '未知';
+  try {
+    const st = await Location.getProviderStatusAsync();
+    const parts = [
+      `定位服务总开关=${st.locationServicesEnabled ? '开' : '关 ✗'}`,
+      `GPS=${st.gpsAvailable ? '可用' : '不可用 ✗'}`,
+      `网络定位=${(st as any).networkAvailable ? '可用' : '不可用 ✗'}`,
+    ];
+    providerInfo = parts.join(' / ');
+  } catch (e) {
+    providerInfo = '读取失败：' + (e instanceof Error ? e.message : String(e));
+  }
   const settings = await loadSettings();
 
   // —— 主动上报一次，验证写入链路 ——
@@ -172,6 +186,7 @@ export async function runDiagnose(): Promise<DiagResult> {
     `本机伴侣：${short(localPartnerId)}`,
     `关系一致：${serverPartnerOk ? '是 ✓' : '否 ✗（需重新配对）'}`,
     `定位权限：前台=${fgStatus} / 后台=${bgStatus}`,
+    `定位服务：${providerInfo}`,
     `共享我的位置开关：${settings.shareMyLocation ? '开 ✓' : '关 ✗（去设置打开）'}`,
     `后台服务：${bgTracking}`,
     `最近一次上报：${lastOk}`,
