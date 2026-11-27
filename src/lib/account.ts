@@ -92,11 +92,18 @@ export async function linkEmailToAccount(email: string, password: string): Promi
     // 手机浏览器打不开 → 用户以为失败。跳到 https 页面后邮箱其实已验证，
     // 回到 APP 点「我已点开确认邮件」即可完成绑定。
     const redirectUrl = process.env.EXPO_PUBLIC_SUPABASE_URL || 'https://vrxpmzashzvuzhbizqph.supabase.co';
-    const { error } = await supabase.auth.updateUser(
-      { email: email.trim() },
-      { emailRedirectTo: redirectUrl },
-    );
-    if (error) throw new Error(mapAuthError(error.message));
+    const tryUpdate = (withRedirect: boolean) =>
+      withRedirect
+        ? supabase.auth.updateUser({ email: email.trim() }, { emailRedirectTo: redirectUrl })
+        : supabase.auth.updateUser({ email: email.trim() });
+    let res = await tryUpdate(true);
+    if (res.error && /redirect|not allowed/i.test(res.error.message)) {
+      // 该跳转地址未加入 Supabase 白名单 → 降级为默认跳转，避免连邮件都发不出。
+      // 说明：无论跳到哪里，点开确认链接的瞬间邮箱就已验证（校验在 Supabase 服务器完成），
+      // 用户回 APP 点「我已点开确认邮件，完成绑定」即可，跳转页能否打开不影响绑定结果。
+      res = await tryUpdate(false);
+    }
+    if (res.error) throw new Error(mapAuthError(res.error.message));
     // 暂存密码，供邮箱确认后设置
     await AsyncStorage.setItem(PENDING_PASSWORD_KEY, password);
   } catch (e) {
