@@ -134,6 +134,36 @@ export async function getOneShotLocation(): Promise<LocationSample | null> {
   return toSample(loc);
 }
 
+/** 最近一次上报的真实结果，供诊断面板展示（不再静默吞错） */
+export let lastPublishError: string | null = null;
+export let lastPublishOkAt = 0;
+
+/**
+ * 上报自己的位置到云端（独立于 handling 锁）。
+ * 关键：写库绝不能被「刷新伴侣数据」的大锁跳过——否则前台/后台追踪并发时
+ * 本次上报会被 `if (handling) return` 直接丢弃，表现为「能读不能发」。
+ */
+async function publishMyLocation(sample: LocationSample): Promise<void> {
+  try {
+    const settings = await loadSettings();
+    if (!settings.shareMyLocation) {
+      lastPublishError = '共享开关关闭，未上报';
+      return;
+    }
+    const result = await publishLocation(sample);
+    if (!result.ok) {
+      lastPublishError = result.error ?? '未知错误';
+      return;
+    }
+    lastPublishError = null;
+    lastPublishOkAt = Date.now();
+    await processLocationSample(sample);
+  } catch (e) {
+    lastPublishError = e instanceof Error ? e.message : String(e);
+    console.warn('[同行] 上报位置失败:', e);
+  }
+}
+
 /**
  * 主动上报一次当前位置。
  * 用途：APP 打开 / 切回前台时立刻把位置发出去，确保伴侣端马上能看到。
@@ -145,7 +175,8 @@ export async function publishCurrentLocationOnce(): Promise<void> {
     if (fg.status !== 'granted') return;
     // 用最高精度取一次当前位置，改善对方看到的位置误差
     const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Highest });
-    await handleLocationUpdate(toSample(loc));
+    // 直接写库，不走 handling 锁，保证一定发出去
+    await publishMyLocation(toSample(loc));
   } catch (e) {
     console.warn('[同行] 主动上报位置失败:', e);
   }
@@ -168,22 +199,17 @@ function toSample(loc: Location.LocationObject): LocationSample {
 let handling = false;
 
 export async function handleLocationUpdate(sample: LocationSample): Promise<void> {
-  if (handling) return; // 防止并发重复写库
+  // 第 1 步：上报自己的位置。独立于 handling 锁，绝不因为刷新伴侣数据而被跳过。
+  await ensureSignedIn();
+  await publishMyLocation(sample);
+
+  // 第 2 步：刷新伴侣数据 / 小组件 / 通知，这部分用锁防止并发重复刷新。
+  if (handling) return;
   handling = true;
   try {
-    await ensureSignedIn();
     const settings = await loadSettings();
-
-    if (settings.shareMyLocation) {
-      await publishLocation(sample);
-      await processLocationSample(sample);
-    }
-
     const partnerId = await getPartnerId();
-    if (!partnerId) {
-      handling = false;
-      return;
-    }
+    if (!partnerId) return;
 
     // 拉取伴侣最新位置和停留，刷新小组件与通知
     const [loc, stay, meta, myLoc] = await Promise.all([
@@ -192,10 +218,7 @@ export async function handleLocationUpdate(sample: LocationSample): Promise<void
       getPartnerMeta(),
       getOneShotLocationSafe(),
     ]);
-    if (!loc) {
-      handling = false;
-      return;
-    }
+    if (!loc) return;
 
     const snapshot = buildSnapshot(loc, stay, meta.name, meta.emoji, myLoc);
     if (settings.desktopWidget || settings.lockScreenWidget) {
@@ -205,7 +228,7 @@ export async function handleLocationUpdate(sample: LocationSample): Promise<void
       await showPersistentNotification(snapshot);
     }
   } catch (e) {
-    console.warn('[同行] 处理位置更新失败:', e);
+    console.warn('[同行] 刷新伴侣数据失败:', e);
   } finally {
     handling = false;
   }

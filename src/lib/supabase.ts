@@ -137,20 +137,71 @@ export async function unpair(): Promise<void> {
 
 /** ---------- 位置上报与读取 ---------- */
 
-export async function publishLocation(sample: LocationSample): Promise<void> {
-  const userId = await getMyUserId();
-  if (!userId) return;
-  const { error } = await supabase.from('locations').insert({
+export interface PublishResult {
+  ok: boolean;
+  error?: string;
+  userId?: string;
+}
+
+/**
+ * 上报位置。返回明确结果，不再静默吞掉错误——诊断需要看到真实失败原因。
+ * 身份策略：优先网络 getUser（权威，和诊断读取用同一个身份），失败回退本地 session。
+ * 这样「写入用的账号」与「诊断读取用的账号」始终一致，避免写到一个账号却读另一个账号。
+ */
+export async function publishLocation(sample: LocationSample): Promise<PublishResult> {
+  let userId: string | undefined;
+  let idSource = '';
+  const { data: userData } = await supabase.auth.getUser();
+  if (userData.user?.id) {
+    userId = userData.user.id;
+    idSource = 'getUser';
+  } else {
+    const { data: sess } = await supabase.auth.getSession();
+    if (sess.session?.user?.id) {
+      userId = sess.session.user.id;
+      idSource = 'getSession';
+    }
+  }
+  if (!userId) return { ok: false, error: '未登录，无法获取账号' };
+
+  // 数值清洗：NaN / Infinity / null 都会让 Postgres 报错或被拒。
+  const safeNum = (v: unknown): number | null =>
+    typeof v === 'number' && Number.isFinite(v) ? v : null;
+  const lat = safeNum(sample.latitude);
+  const lng = safeNum(sample.longitude);
+  if (lat == null || lng == null) return { ok: false, error: '定位坐标无效', userId };
+  const tsMs = typeof sample.recordedAt === 'number' && Number.isFinite(sample.recordedAt)
+    ? sample.recordedAt
+    : Date.now();
+  const payload = {
     user_id: userId,
-    latitude: sample.latitude,
-    longitude: sample.longitude,
-    accuracy: sample.accuracy,
-    altitude: sample.altitude,
-    speed: sample.speed,
-    battery_level: sample.batteryLevel,
-    recorded_at: new Date(sample.recordedAt).toISOString(),
-  });
-  if (error) console.warn('[同行] 位置上报失败:', error.message);
+    latitude: lat,
+    longitude: lng,
+    accuracy: safeNum(sample.accuracy),
+    altitude: safeNum(sample.altitude),
+    speed: safeNum(sample.speed),
+    battery_level:
+      sample.batteryLevel != null && Number.isFinite(sample.batteryLevel)
+        ? Math.round(sample.batteryLevel)
+        : null,
+    recorded_at: new Date(tsMs).toISOString(),
+  };
+
+  const attempt = async () => supabase.from('locations').insert(payload);
+  let { error } = await attempt();
+  if (error) {
+    // token 过期 / session 失效时刷新一次再重试（覆盖侧载重装后的会话漂移）。
+    const { error: refreshErr } = await supabase.auth.refreshSession();
+    if (!refreshErr) {
+      const retry = await attempt();
+      error = retry.error;
+    }
+  }
+  if (error) {
+    console.warn('[同行] 位置上报失败:', error.message);
+    return { ok: false, error: `${error.message}（身份来源 ${idSource}）`, userId };
+  }
+  return { ok: true, userId };
 }
 
 export async function getLatestLocation(userId: string): Promise<LocationRow | null> {
@@ -196,8 +247,7 @@ export async function upsertCurrentStay(stay: {
   startedAt: number;
   durationSeconds: number;
 }): Promise<number | null> {
-  const userId = await getMyUserId();
-  if (!userId) return null;
+  const userId = await ensureSignedIn();
 
   // 先关掉旧的 is_current
   await supabase
