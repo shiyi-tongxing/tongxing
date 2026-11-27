@@ -19,6 +19,8 @@ export default function RootLayout() {
         <Stack.Screen name="settings" />
         <Stack.Screen name="stays" />
         <Stack.Screen name="trail" />
+        <Stack.Screen name="moments" />
+        <Stack.Screen name="geofences" />
         <Stack.Screen name="account" />
       </Stack>
     </PartnerProvider>

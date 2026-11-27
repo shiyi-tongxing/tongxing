@@ -16,6 +16,7 @@ import { theme } from '@/theme';
 import { PartnerMap } from '@/components/PartnerMap';
 import { StatusCard } from '@/components/StatusCard';
 import { DistanceCard } from '@/components/DistanceCard';
+import { MoodBar } from '@/components/MoodBar';
 import { isDemoMode } from '@/lib/demo';
 import { runDiagnose } from '@/lib/diagnose';
 import * as Clipboard from 'expo-clipboard';
@@ -111,6 +112,7 @@ export default function HomeScreen() {
             <StatusCard snapshot={snapshot} onRefresh={refresh} />
             <PartnerMap snapshot={snapshot} />
             <DistanceCard snapshot={snapshot} />
+            <MoodBar onSent={refresh} />
 
             <View style={styles.quickRow}>
               <TouchableOpacity style={styles.quickCard} onPress={() => router.push('/stays')}>
@@ -130,6 +132,17 @@ export default function HomeScreen() {
                 <Text style={styles.quickText}>设置</Text>
               </TouchableOpacity>
             </View>
+
+            <TouchableOpacity style={styles.momentsCard} onPress={() => router.push('/moments')}>
+              <View style={styles.momentsIcon}>
+                <Ionicons name="heart" size={22} color={theme.colors.primary} />
+              </View>
+              <View style={styles.momentsText}>
+                <Text style={styles.momentsTitle}>共同足迹</Text>
+                <Text style={styles.momentsSub}>看看你们一起去过哪些地方</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
+            </TouchableOpacity>
 
             {!tracking && (
               <TouchableOpacity style={styles.enableCard} onPress={handleEnable} disabled={enabling}>
@@ -254,6 +267,23 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   quickText: { fontSize: theme.font.xs, color: theme.colors.text, marginTop: 6 },
+  momentsCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: theme.colors.card,
+    borderRadius: theme.radius.md,
+    padding: 14,
+    marginHorizontal: 16,
+    marginTop: 12,
+  },
+  momentsIcon: {
+    width: 40, height: 40, borderRadius: 20,
+    backgroundColor: theme.colors.primaryLight,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  momentsText: { flex: 1, marginLeft: 12 },
+  momentsTitle: { fontSize: theme.font.md, fontWeight: '700', color: theme.colors.text },
+  momentsSub: { fontSize: theme.font.xs, color: theme.colors.textSub, marginTop: 3 },
   enableCard: {
     flexDirection: 'row',
     alignItems: 'center',

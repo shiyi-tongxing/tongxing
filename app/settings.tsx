@@ -142,6 +142,37 @@ export default function SettingsScreen() {
           <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
         </TouchableOpacity>
 
+        <Text style={styles.section}>安全提醒</Text>
+        <SettingSwitch
+          icon="warning-outline"
+          title="失联提醒"
+          desc="TA 的位置超过设定时间没更新时通知你"
+          value={settings.alertOnStale}
+          onChange={(v) => toggle('alertOnStale', v)}
+        />
+        <SettingSwitch
+          icon="battery-dead-outline"
+          title="低电量提醒"
+          desc="TA 手机电量过低时通知你，提前知道可能失联"
+          value={settings.alertOnLowBattery}
+          onChange={(v) => toggle('alertOnLowBattery', v)}
+        />
+        <SettingSwitch
+          icon="home-outline"
+          title="到家 / 离开提醒"
+          desc="TA 进出你设置的常用地点时通知你"
+          value={settings.alertOnGeofence}
+          onChange={(v) => toggle('alertOnGeofence', v)}
+        />
+        <TouchableOpacity style={styles.rowButton} onPress={() => router.push('/geofences')}>
+          <Ionicons name="location-outline" size={20} color={theme.colors.primary} />
+          <View style={styles.rowButtonText}>
+            <Text style={styles.rowButtonTitle}>管理常用地点</Text>
+            <Text style={styles.rowButtonSub}>把 TA 当前位置设为家、公司等，进出自动提醒</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
+        </TouchableOpacity>
+
         <Text style={styles.section}>账号</Text>
         <TouchableOpacity style={styles.rowButton} onPress={() => router.push('/account')}>
           <Ionicons name="person-circle-outline" size={20} color={theme.colors.primary} />

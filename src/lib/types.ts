@@ -40,22 +40,72 @@ export interface StayRow {
 /** 网络类型（用 speed 负值编码存库，避免改数据库表结构） */
 export type NetworkKind = 'wifi' | 'cellular' | 'ethernet' | 'unknown';
 
-/** 把网络类型编码成 speed 列的负值（情侣场景用不到真实速度） */
+/**
+ * 心情 / 报平安状态。
+ * 复合编码进 speed 列的负值：speed = -(心情码*10 + 网络码)
+ *  - 网络码（个位）：wifi=1, cellular=2, ethernet=3, unknown=4
+ *  - 心情码（十位）：none=0, home=1, road=2, miss=3, ok=4, sos=5
+ * 旧数据 speed=-1~-4 会解析为「无心情 + 对应网络」，完全兼容。
+ */
+export type MoodKind = 'none' | 'home' | 'road' | 'miss' | 'ok' | 'sos';
+
 const NETWORK_CODE: Record<NetworkKind, number> = {
-  wifi: -1,
-  cellular: -2,
-  ethernet: -3,
-  unknown: -4,
+  wifi: 1,
+  cellular: 2,
+  ethernet: 3,
+  unknown: 4,
 };
-export function encodeNetworkSpeed(kind: NetworkKind): number {
-  return NETWORK_CODE[kind];
+const MOOD_CODE: Record<MoodKind, number> = {
+  none: 0,
+  home: 1,
+  road: 2,
+  miss: 3,
+  ok: 4,
+  sos: 5,
+};
+export const MOOD_META: Record<MoodKind, { emoji: string; label: string }> = {
+  none: { emoji: '', label: '' },
+  home: { emoji: '🏠', label: '到家啦' },
+  road: { emoji: '🚗', label: '在路上' },
+  miss: { emoji: '🥰', label: '想你了' },
+  ok: { emoji: '😊', label: '我很好' },
+  sos: { emoji: '🆘', label: '需要帮助' },
+};
+
+/** 心情+网络 复合编码为 speed 负值（用于上报） */
+export function encodeNetworkMood(network: NetworkKind | null, mood: MoodKind | null): number | null {
+  if (!network && (!mood || mood === 'none')) return null;
+  const n = NETWORK_CODE[network ?? 'unknown'];
+  const m = MOOD_CODE[mood ?? 'none'];
+  return -(m * 10 + n);
 }
+
+/** 兼容旧调用：只编码网络（心情为 none） */
+export function encodeNetworkSpeed(kind: NetworkKind): number {
+  return -(MOOD_CODE.none * 10 + NETWORK_CODE[kind]);
+}
+
+export interface DecodedSpeed {
+  network: NetworkKind | null;
+  mood: MoodKind | null;
+}
+export function decodeSpeed(speed: number | null): DecodedSpeed {
+  if (speed == null || speed >= 0) return { network: null, mood: null };
+  const abs = Math.round(-speed);
+  const netDigit = abs % 10;
+  const moodDigit = Math.floor(abs / 10);
+  const network = (Object.keys(NETWORK_CODE) as NetworkKind[]).find(
+    (k) => NETWORK_CODE[k] === netDigit,
+  ) ?? null;
+  const mood = (Object.keys(MOOD_CODE) as MoodKind[]).find(
+    (k) => MOOD_CODE[k] === moodDigit,
+  ) ?? null;
+  return { network, mood };
+}
+
+/** 兼容旧调用 */
 export function decodeNetworkSpeed(speed: number | null): NetworkKind | null {
-  if (speed == null || speed >= 0) return null;
-  for (const [kind, code] of Object.entries(NETWORK_CODE)) {
-    if (speed === code) return kind as NetworkKind;
-  }
-  return 'unknown';
+  return decodeSpeed(speed).network;
 }
 export function networkLabel(kind: NetworkKind | null): string {
   switch (kind) {
@@ -99,7 +149,19 @@ export interface PartnerSnapshot {
   distanceMeters: number | null;
   batteryLevel: number | null;
   network: NetworkKind | null;
+  mood: MoodKind | null;
+  moodAt: number | null; // 心情设置时间（取带上该心情的那条位置记录时间）
   isLive: boolean;
+}
+
+/** 常用地点（到家/离开围栏） */
+export interface Geofence {
+  id: string;
+  name: string;
+  emoji: string;
+  latitude: number;
+  longitude: number;
+  radius: number; // 米
 }
 
 /** 用户可开关的展示设置 */
@@ -111,6 +173,12 @@ export interface DisplaySettings {
   enableGeocode: boolean;
   myName: string;
   myEmoji: string;
+  // 提醒开关
+  alertOnStale: boolean;      // 失联提醒
+  alertOnLowBattery: boolean; // 低电量提醒
+  alertOnGeofence: boolean;   // 到家/离开提醒
+  staleMinutes: number;       // 多久没更新算失联
+  lowBatteryPercent: number;  // 低于多少电量提醒
 }
 
 export const DEFAULT_SETTINGS: DisplaySettings = {
@@ -121,6 +189,11 @@ export const DEFAULT_SETTINGS: DisplaySettings = {
   enableGeocode: true,
   myName: '我',
   myEmoji: '❤️',
+  alertOnStale: true,
+  alertOnLowBattery: true,
+  alertOnGeofence: true,
+  staleMinutes: 30,
+  lowBatteryPercent: 20,
 };
 
 /** 配对错误码转成中文提示 */

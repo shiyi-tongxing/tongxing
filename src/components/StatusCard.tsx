@@ -3,7 +3,7 @@ import { StyleSheet, View, Text } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { theme } from '@/theme';
 import { formatClock, formatDistance, formatDuration } from '@/lib/geo';
-import { networkLabel } from '@/lib/types';
+import { networkLabel, MOOD_META } from '@/lib/types';
 import type { PartnerSnapshot } from '@/lib/types';
 
 interface Props {
@@ -60,6 +60,13 @@ export function StatusCard({ snapshot, onRefresh }: Props) {
           <Text style={styles.statValue}>{snapshot.batteryLevel != null ? `${snapshot.batteryLevel}%` : '—'}</Text>
         </View>
       </View>
+
+      {snapshot.mood && snapshot.mood !== 'none' && (
+        <View style={styles.moodRow}>
+          <Text style={styles.moodEmoji}>{MOOD_META[snapshot.mood].emoji}</Text>
+          <Text style={styles.moodText}>TA 想告诉你：{MOOD_META[snapshot.mood].label}</Text>
+        </View>
+      )}
 
       <View style={styles.networkRow}>
         <Ionicons
@@ -127,6 +134,18 @@ const styles = StyleSheet.create({
   stat: { flex: 1, alignItems: 'center' },
   statLabel: { fontSize: theme.font.xs, color: theme.colors.textSub, marginTop: 4 },
   statValue: { fontSize: theme.font.md, fontWeight: '700', color: theme.colors.text, marginTop: 2 },
+  moodRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: theme.colors.primarySoft,
+    borderRadius: 12,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    marginTop: 12,
+    gap: 6,
+  },
+  moodEmoji: { fontSize: 18 },
+  moodText: { fontSize: theme.font.sm, color: theme.colors.primary, fontWeight: '600' },
   networkRow: {
     flexDirection: 'row',
     alignItems: 'center',

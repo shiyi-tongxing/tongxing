@@ -16,8 +16,10 @@ import { processLocationSample } from './stayDetection';
 import { publishSnapshotToWidgets } from './widgetBridge';
 import { showPersistentNotification } from './notifications';
 import { haversineDistance } from './geo';
+import { getMyMood } from './mood';
+import { checkAllAlerts } from './alerts';
 import type { LocationSample, PartnerSnapshot, StayRow, LocationRow, NetworkKind } from './types';
-import { encodeNetworkSpeed, decodeNetworkSpeed } from './types';
+import { encodeNetworkMood, decodeSpeed } from './types';
 
 /** ---------- 权限 ---------- */
 
@@ -236,14 +238,17 @@ async function collectDeviceState(): Promise<{ battery: number | null; network: 
 }
 
 async function toSample(loc: Location.LocationObject): Promise<LocationSample> {
-  const { battery, network } = await collectDeviceState();
+  const [{ battery, network }, myMood] = await Promise.all([
+    collectDeviceState(),
+    getMyMood(),
+  ]);
   return {
     latitude: loc.coords.latitude,
     longitude: loc.coords.longitude,
     accuracy: loc.coords.accuracy,
     altitude: loc.coords.altitude,
-    // speed 字段用于编码网络类型（情侣场景不展示真实速度），电量走 batteryLevel
-    speed: network ? encodeNetworkSpeed(network) : null,
+    // speed 字段复合编码「网络+心情」（情侣场景不展示真实速度），电量走 batteryLevel
+    speed: encodeNetworkMood(network, myMood.mood),
     batteryLevel: battery,
     network,
     recordedAt: loc.timestamp,
@@ -283,6 +288,8 @@ export async function handleLocationUpdate(sample: LocationSample): Promise<void
     if (settings.persistentNotification) {
       await showPersistentNotification(snapshot);
     }
+    // 提醒检测（失联/低电量/SOS/围栏），内部自行去重，不阻塞主流程
+    void checkAllAlerts(snapshot);
   } catch (e) {
     console.warn('[同行] 刷新伴侣数据失败:', e);
   } finally {
@@ -322,6 +329,8 @@ function buildSnapshot(
       ? haversineDistance(myLoc.latitude, myLoc.longitude, loc.latitude, loc.longitude)
       : null;
 
+  const { network, mood } = decodeSpeed(loc.speed);
+
   return {
     name,
     avatarEmoji: emoji,
@@ -332,7 +341,9 @@ function buildSnapshot(
     updatedAt,
     distanceMeters,
     batteryLevel: loc.battery_level,
-    network: decodeNetworkSpeed(loc.speed),
+    network,
+    mood,
+    moodAt: mood && mood !== 'none' ? updatedAt : null,
     isLive: Date.now() - updatedAt < 10 * 60_000,
   };
 }
@@ -348,5 +359,16 @@ export async function refreshPartnerSnapshot(): Promise<PartnerSnapshot | null> 
     getOneShotLocationSafe(),
   ]);
   if (!loc) return null;
-  return buildSnapshot(loc, stay, meta.name, meta.emoji, myLoc);
+  const snapshot = buildSnapshot(loc, stay, meta.name, meta.emoji, myLoc);
+  void checkAllAlerts(snapshot);
+  return snapshot;
+}
+
+/**
+ * 设置心情并立即上报一次，让对方马上看到。
+ * 心情本身是本地状态（带 TTL），编码进下一次位置上报的 speed 字段。
+ */
+export async function publishMoodNow(): Promise<void> {
+  const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Highest });
+  await publishMyLocation(await toSample(loc));
 }

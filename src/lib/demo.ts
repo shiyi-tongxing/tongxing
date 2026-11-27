@@ -57,6 +57,8 @@ export function makeDemoSnapshot(): PartnerSnapshot {
     distanceMeters: 2400 + Math.round(120 * Math.sin(elapsed / 25)),
     batteryLevel: 78,
     network: 'wifi',
+    mood: 'miss',
+    moodAt: Date.now(),
     isLive: true,
   };
 }
