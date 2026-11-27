@@ -23,6 +23,8 @@ export default function RootLayout() {
         <Stack.Screen name="geofences" />
         <Stack.Screen name="account" />
         <Stack.Screen name="keepalive" />
+        <Stack.Screen name="anniversaries" />
+        <Stack.Screen name="appUsage" />
       </Stack>
     </PartnerProvider>
   );

@@ -24,6 +24,10 @@ import { getMyMood } from '@/lib/mood';
 import { MOOD_META, type MoodKind } from '@/lib/types';
 import { Platform } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
+import {
+  loadAnniversaries, getTogetherDate, daysTogether, nearestAnniversary,
+  type Anniversary,
+} from '@/lib/anniversary';
 
 export default function HomeScreen() {
   const {
@@ -35,11 +39,39 @@ export default function HomeScreen() {
   // 需求3：点报平安后，把心情 emoji 传给地图，让地图弹出位置图标
   // 带 nonce，保证同一心情再次点击也能重新触发图标动画
   const [moodPin, setMoodPin] = useState<{ emoji: string; nonce: number } | null>(null);
+  // 纪念日：首页显示「在一起天数」或最近的倒计时
+  const [annivSummary, setAnnivSummary] = useState<string | null>(null);
+  const [annivEmoji, setAnnivEmoji] = useState('💕');
 
   React.useEffect(() => {
     getMyMood().then((m) => {
       if (m.mood !== 'none') setMoodPin({ emoji: MOOD_META[m.mood].emoji, nonce: Date.now() });
     }).catch(() => {});
+  }, []);
+
+  React.useEffect(() => {
+    // 每次回到首页重新读纪念日（可能刚在纪念日页编辑过）
+    const load = async () => {
+      try {
+        const [together, list] = await Promise.all([getTogetherDate(), loadAnniversaries()]);
+        const d = daysTogether(together);
+        if (d !== null && d >= 0) {
+          setAnnivSummary(`我们已经在一起 ${d} 天`);
+          setAnnivEmoji('💕');
+          return;
+        }
+        const near = nearestAnniversary(list);
+        if (near) {
+          setAnnivSummary(`${near.item.title}${near.result.label}`);
+          setAnnivEmoji(near.item.emoji);
+          return;
+        }
+        setAnnivSummary(null);
+      } catch {
+        setAnnivSummary(null);
+      }
+    };
+    void load();
   }, []);
 
   const handleMoodSent = () => {
@@ -161,6 +193,28 @@ export default function HomeScreen() {
               <View style={styles.momentsText}>
                 <Text style={styles.momentsTitle}>共同足迹</Text>
                 <Text style={styles.momentsSub}>看看你们一起去过哪些地方</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
+            </TouchableOpacity>
+
+            <TouchableOpacity style={styles.momentsCard} onPress={() => router.push('/anniversaries')}>
+              <View style={styles.momentsIcon}>
+                <Text style={styles.momentsEmoji}>{annivEmoji}</Text>
+              </View>
+              <View style={styles.momentsText}>
+                <Text style={styles.momentsTitle}>纪念日 · 倒计时</Text>
+                <Text style={styles.momentsSub}>{annivSummary ?? '记录在一起的天数和每个重要日子'}</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
+            </TouchableOpacity>
+
+            <TouchableOpacity style={styles.momentsCard} onPress={() => router.push('/appUsage')}>
+              <View style={styles.momentsIcon}>
+                <Ionicons name="apps-outline" size={22} color={theme.colors.blue} />
+              </View>
+              <View style={styles.momentsText}>
+                <Text style={styles.momentsTitle}>TA 的常用 APP</Text>
+                <Text style={styles.momentsSub}>看看 TA 最近常用哪些应用、用了多久</Text>
               </View>
               <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
             </TouchableOpacity>
@@ -337,6 +391,7 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.primaryLight,
     alignItems: 'center', justifyContent: 'center',
   },
+  momentsEmoji: { fontSize: 20 },
   momentsText: { flex: 1, marginLeft: 12 },
   momentsTitle: { fontSize: theme.font.md, fontWeight: '700', color: theme.colors.text },
   momentsSub: { fontSize: theme.font.xs, color: theme.colors.textSub, marginTop: 3 },

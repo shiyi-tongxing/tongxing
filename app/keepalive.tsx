@@ -15,6 +15,10 @@ import * as Clipboard from 'expo-clipboard';
 import { theme } from '@/theme';
 import { usePartner } from '@/hooks/usePartner';
 import { detectDeviceFamily, deviceModelLabel } from '@/lib/device';
+import {
+  isKeepAliveNative, isIgnoringBattery, requestIgnoreBattery,
+  isAccessibilityOn, openAccessibilitySettings, isProcessAlive,
+} from '@/lib/keepalive';
 
 type Step = {
   no: number;
@@ -116,6 +120,22 @@ export default function KeepAliveScreen() {
   const { tracking, enableTracking } = usePartner();
   const [done, setDone] = useState<Record<number, boolean>>({});
   const [enabling, setEnabling] = useState(false);
+  // 极限保活状态
+  const [ignoreBattery, setIgnoreBattery] = useState(false);
+  const [a11yOn, setA11yOn] = useState(false);
+  const [procAlive, setProcAlive] = useState(true);
+
+  React.useEffect(() => {
+    if (!isKeepAliveNative()) return;
+    const check = async () => {
+      setIgnoreBattery(await isIgnoringBattery());
+      setA11yOn(await isAccessibilityOn());
+      setProcAlive(await isProcessAlive());
+    };
+    void check();
+    const t = setInterval(() => void check(), 4000);
+    return () => clearInterval(t);
+  }, []);
 
   const toggleDone = (no: number) => setDone((d) => ({ ...d, [no]: !d[no] }));
   const doneCount = steps.filter((s) => done[s.no]).length;
@@ -174,6 +194,55 @@ export default function KeepAliveScreen() {
           </View>
         </View>
 
+        {isKeepAliveNative() && (
+          <View style={styles.ultraCard}>
+            <View style={styles.ultraHeader}>
+              <Ionicons name="flash-outline" size={20} color={theme.colors.primary} />
+              <Text style={styles.ultraTitle}>极限保活（一键设置）</Text>
+            </View>
+            <Text style={styles.ultraDesc}>下面两项是系统允许的、效果最强的保活手段，打开后锁屏/切后台基本不会被冻结。</Text>
+
+            <TouchableOpacity
+              style={[styles.ultraRow, ignoreBattery && styles.ultraRowDone]}
+              onPress={() => { requestIgnoreBattery(); setTimeout(async () => setIgnoreBattery(await isIgnoringBattery()), 800); }}
+            >
+              <Ionicons
+                name={ignoreBattery ? 'checkmark-circle' : 'battery-charging-outline'}
+                size={20}
+                color={ignoreBattery ? theme.colors.green : theme.colors.orange}
+              />
+              <View style={styles.ultraRowBody}>
+                <Text style={styles.ultraRowTitle}>忽略电池优化</Text>
+                <Text style={styles.ultraRowSub}>{ignoreBattery ? '已开启 ✓ 系统不再因省电冻结同行' : '点此在系统弹窗里选「允许」'}</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={theme.colors.textSub} />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.ultraRow, a11yOn && styles.ultraRowDone]}
+              onPress={() => { openAccessibilitySettings(); setTimeout(async () => setA11yOn(await isAccessibilityOn()), 800); }}
+            >
+              <Ionicons
+                name={a11yOn ? 'checkmark-circle' : 'accessibility-outline'}
+                size={20}
+                color={a11yOn ? theme.colors.green : theme.colors.orange}
+              />
+              <View style={styles.ultraRowBody}>
+                <Text style={styles.ultraRowTitle}>开启无障碍服务</Text>
+                <Text style={styles.ultraRowSub}>{a11yOn ? '已开启 ✓ 进程优先级提升' : '点此找到「同行」并打开开关（不读取屏幕内容）'}</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={theme.colors.textSub} />
+            </TouchableOpacity>
+
+            <View style={styles.ultraStatus}>
+              <Ionicons name="pulse-outline" size={15} color={procAlive ? theme.colors.green : theme.colors.orange} />
+              <Text style={styles.ultraStatusText}>
+                后台进程：{procAlive ? '运行中 ✓' : '未运行（可能被清理，建议重新打开 APP）'}
+              </Text>
+            </View>
+          </View>
+        )}
+
         <View style={styles.actionRow}>
           <TouchableOpacity style={styles.primaryBtn} onPress={openAppSettings}>
             <Ionicons name="settings-outline" size={18} color="#fff" />
@@ -217,6 +286,17 @@ export default function KeepAliveScreen() {
             {enabling ? '开启中…' : tracking ? '后台共享已开启（点此重新确认）' : '设好了，点此开启后台共享'}
           </Text>
         </TouchableOpacity>
+
+        <View style={styles.boundaryCard}>
+          <Ionicons name="information-circle-outline" size={17} color="#A96B20" />
+          <View style={styles.boundaryBody}>
+            <Text style={styles.boundaryTitle}>关于「最高权限 / 关闭软件也定位」</Text>
+            <Text style={styles.boundaryText}>
+              安卓和苹果系统都不允许普通 APP 被「强制停止」后继续运行，这是系统底层规则，不是 APP 能突破的（除非 root 或系统预装）。
+              上面的设置能让 APP 在锁屏、切后台、一键清理时持续共享；但如果你在设置里点「强制停止」，系统会彻底冻结它，此时只能重新打开 APP。
+            </Text>
+          </View>
+        </View>
 
         <View style={styles.footNote}>
           <Ionicons name="information-circle-outline" size={16} color={theme.colors.textSub} />
@@ -288,6 +368,34 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: theme.colors.border, gap: 8,
   },
   enableBtnText: { fontSize: theme.font.md, fontWeight: '700', color: theme.colors.text },
+  ultraCard: {
+    backgroundColor: theme.colors.card, borderRadius: theme.radius.lg,
+    marginHorizontal: 16, marginTop: 14, padding: 16,
+    borderWidth: 1, borderColor: theme.colors.primary,
+  },
+  ultraHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  ultraTitle: { fontSize: theme.font.md, fontWeight: '800', color: theme.colors.text },
+  ultraDesc: { fontSize: theme.font.xs, color: theme.colors.textSub, lineHeight: 17, marginTop: 8, marginBottom: 12 },
+  ultraRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 10,
+    backgroundColor: theme.colors.bg, borderRadius: 12, padding: 12, marginTop: 8,
+    borderWidth: 1, borderColor: theme.colors.border,
+  },
+  ultraRowDone: { borderColor: theme.colors.green, backgroundColor: '#F4FBF7' },
+  ultraRowBody: { flex: 1 },
+  ultraRowTitle: { fontSize: theme.font.sm, fontWeight: '700', color: theme.colors.text },
+  ultraRowSub: { fontSize: 11, color: theme.colors.textSub, marginTop: 3, lineHeight: 15 },
+  ultraStatus: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 14, justifyContent: 'center' },
+  ultraStatusText: { fontSize: theme.font.xs, color: theme.colors.textSub },
+  boundaryCard: {
+    flexDirection: 'row', alignItems: 'flex-start', gap: 8,
+    backgroundColor: '#FFF6E8', borderRadius: theme.radius.md,
+    padding: 14, marginHorizontal: 16, marginTop: 18,
+    borderWidth: 1, borderColor: '#FFE0B2',
+  },
+  boundaryBody: { flex: 1 },
+  boundaryTitle: { fontSize: theme.font.sm, fontWeight: '700', color: '#A96B20' },
+  boundaryText: { fontSize: 11, color: '#A96B20', lineHeight: 17, marginTop: 6 },
   footNote: { flexDirection: 'row', alignItems: 'flex-start', marginHorizontal: 20, marginTop: 20, gap: 6 },
   footText: { flex: 1, fontSize: 11, color: theme.colors.textSub, lineHeight: 17 },
 });
