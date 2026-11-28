@@ -179,16 +179,19 @@ export async function runDiagnose(): Promise<DiagResult> {
   // —— 后台存活状态（荣耀/华为等国产 ROM 的关键排查项）——
   let bgTracking = '未知';
   let lastOk = '无';
-  if (Platform.OS === 'android') {
-    try {
-      bgTracking = (await isBackgroundTrackingActive()) ? '运行中 ✓' : '未运行 ✗（后台服务可能被冻结）';
-    } catch {
-      bgTracking = '读取失败';
-    }
-    if (lastPublishOkAt > 0) {
-      const ageMin = Math.round((Date.now() - lastPublishOkAt) / 60000);
-      lastOk = ageMin < 1 ? '刚刚 ✓' : `${ageMin} 分钟前`;
-    }
+  try {
+    const active = await isBackgroundTrackingActive();
+    bgTracking = active
+      ? '运行中 ✓'
+      : Platform.OS === 'ios'
+        ? '未运行 ✗（请授权「始终」并勿上划关闭 APP）'
+        : '未运行 ✗（后台服务可能被冻结）';
+  } catch {
+    bgTracking = '读取失败';
+  }
+  if (lastPublishOkAt > 0) {
+    const ageMin = Math.round((Date.now() - lastPublishOkAt) / 60000);
+    lastOk = ageMin < 1 ? '刚刚 ✓' : `${ageMin} 分钟前`;
   }
 
   const family = detectDeviceFamily();
