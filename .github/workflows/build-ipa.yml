@@ -32,6 +32,24 @@ jobs:
       - name: Install CocoaPods
         run: cd ios && pod install --repo-update
 
+      - name: Patch fmt for Xcode 26 compatibility
+        run: |
+          cd ios
+          # Xcode 26 的 clang 对 fmt 11 的 consteval 检查更严格，会报
+          # "call to consteval function ... is not a constant expression"。
+          # 把 fmt 头文件里的 consteval/FMT_CONSTEVAL 降级为 constexpr 即可编译，
+          # 不影响运行期行为。仅在本构建机临时生效。
+          FMT_DIR=$(find Pods -type d -path "*fmt/include/fmt" | head -1)
+          if [ -n "$FMT_DIR" ]; then
+            echo "Patching fmt headers in: $FMT_DIR"
+            for f in "$FMT_DIR"/*.h; do
+              sed -i '' 's/FMT_CONSTEVAL/FMT_CONSTEXPR/g' "$f"
+              sed -i '' 's/consteval/constexpr/g' "$f"
+            done
+          else
+            echo "fmt headers not found; skipping patch"
+          fi
+
       - name: Build unsigned app (no code signing)
         run: |
           cd ios
