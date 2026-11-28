@@ -22,6 +22,7 @@ import { runDiagnose } from '@/lib/diagnose';
 import { needsKeepAliveGuide, deviceModelLabel } from '@/lib/device';
 import { getMyMood } from '@/lib/mood';
 import { MOOD_META, type MoodKind } from '@/lib/types';
+import { ensureLiveActivity } from '@/lib/liveActivity';
 import { Platform } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import {
@@ -69,6 +70,15 @@ export default function HomeScreen() {
       setAnnivSummary(null);
     }
   };
+
+  // v29：只要有伴侣快照就主动确保灵动岛启动。
+  // 进入首页 / 切回前台数据刷新后都会触发，不依赖定位上报回调，
+  // 避免灵动岛因后台冻结或时序问题一直不显示。
+  React.useEffect(() => {
+    if (snapshot && settings.dynamicIsland) {
+      void ensureLiveActivity(snapshot, settings);
+    }
+  }, [snapshot, settings.dynamicIsland]);
 
   React.useEffect(() => {
     // 每次回到首页：先读本地缓存秒开，再拉云端共享数据（一人设置两人显示）
