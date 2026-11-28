@@ -7,7 +7,8 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
+import * as Location from 'expo-location';
 import { initApp } from '@/lib/bootstrap';
 import {
   getMyProfile,
@@ -227,13 +228,15 @@ export function PartnerProvider({ children }: { children: React.ReactNode }) {
         await startForegroundTracking().catch(() => {});
         // 主动上报一次，让伴侣立刻能看到当前位置
         void publishCurrentLocationOnce();
-        if (granted) {
+        // 安卓用真·原生前台服务，只要前台定位权限就够启动（无需 GMS / 无需后台权限判定）；
+        // iOS 仍需后台权限。无论哪种，启动时都自动恢复，覆盖安装后首次打开即重新拉起。
+        const fgOk = await Location.getForegroundPermissionsAsync().then((p) => p.status === 'granted').catch(() => false);
+        const mayStartBg = Platform.OS === 'android' ? fgOk : granted;
+        if (mayStartBg) {
           const active = await isBackgroundTrackingActive().catch(() => false);
           if (active) {
             if (mounted) setTracking(true);
           } else {
-            // 关键修复：覆盖安装 / 系统清理后，已注册的后台定位任务会被清除。
-            // 必须在启动时自动恢复，否则只剩前台追踪，APP 一关就不更新位置。
             const started = await startBackgroundTracking().catch(() => false);
             if (mounted) setTracking(started);
           }
@@ -259,8 +262,14 @@ export function PartnerProvider({ children }: { children: React.ReactNode }) {
   // 避免后台休眠期间漏掉「对方刚绑定/解绑」的实时事件导致界面不同步。
   useEffect(() => {
     const ensureBackground = async () => {
-      const granted = await isBackgroundPermissionGranted().catch(() => false);
-      if (!granted) return;
+      // 安卓：前台定位权限即可拉起原生前台服务；iOS 需后台权限
+      let allowed = false;
+      if (Platform.OS === 'android') {
+        allowed = await Location.getForegroundPermissionsAsync().then((p) => p.status === 'granted').catch(() => false);
+      } else {
+        allowed = await isBackgroundPermissionGranted().catch(() => false);
+      }
+      if (!allowed) return;
       const active = await isBackgroundTrackingActive().catch(() => false);
       if (!active) {
         const started = await startBackgroundTracking().catch(() => false);
