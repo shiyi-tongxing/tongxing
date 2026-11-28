@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { WebView } from 'react-native-webview';
 import leafletJs from '@/lib/leafletJsString';
 import leafletCss from '@/lib/leafletCssString';
-import { wgs84ToGcj02 } from '@/lib/route';
+import { wgs84ToGcj02, outOfChina } from '@/lib/route';
 
 export interface MomentPoint {
   latitude: number;
@@ -46,6 +46,13 @@ function buildHtml(points: MomentPoint[]): string {
     .slice(0, 120); // 上限，避免 WebView 注入过大
   const center = marks.length ? [marks[0].lat, marks[0].lng] : [31.2304, 121.4737];
   const marksJson = JSON.stringify(marks);
+  // 首个足迹点判断是否海外 → 切换瓦片源
+  const first = points.find((p) => p.latitude != null && p.longitude != null);
+  const isAbroad = first ? outOfChina(first.latitude, first.longitude) : false;
+  const tileUrl = isAbroad
+    ? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
+    : 'https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}';
+  const tileSubdomains = isAbroad ? '' : "subdomains: ['1','2','3','4'], ";
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -71,8 +78,8 @@ html, body, #map { margin:0; padding:0; width:100%; height:100%; overflow:hidden
     zoomControl:true, attributionControl:false,
     touchZoom:true, scrollWheelZoom:true, doubleClickZoom:true, boxZoom:true
   }).setView([${center[0]}, ${center[1]}], 13);
-  L.tileLayer('https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}', {
-    subdomains: ['1','2','3','4'], maxZoom: 18, minZoom: 3
+  L.tileLayer('${tileUrl}', {
+    ${tileSubdomains} maxZoom: ${isAbroad ? '19' : '18'}, minZoom: 3
   }).addTo(map);
   var marks = ${marksJson};
   var bounds = [];

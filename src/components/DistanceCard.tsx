@@ -4,7 +4,7 @@ import * as Location from 'expo-location';
 import { Ionicons } from '@expo/vector-icons';
 import { theme } from '@/theme';
 import { formatDistance } from '@/lib/geo';
-import { resolveDrivingDistance, openAmapNavigation, type RouteResult } from '@/lib/route';
+import { resolveDrivingDistance, openNavigation, outOfChina, type RouteResult } from '@/lib/route';
 import type { PartnerSnapshot } from '@/lib/types';
 
 interface Props {
@@ -60,8 +60,12 @@ export function DistanceCard({ snapshot }: Props) {
 
   const handleNavigate = () => {
     if (toLat == null || toLon == null) return;
-    void openAmapNavigation(toLat, toLon, snapshot?.name ?? 'TA 的位置');
+    void openNavigation(toLat, toLon, snapshot?.name ?? 'TA 的位置');
   };
+
+  // 海外用 Google Maps，国内用高德；对方坐标无效时按国内默认
+  const isAbroad = toLat != null && toLon != null && outOfChina(toLat, toLon);
+  const mapBrand = isAbroad ? 'Google Maps' : '高德地图';
 
   const driveText = route ? formatDistance(route.distanceMeters) : '计算中…';
   const durationText =
@@ -97,7 +101,7 @@ export function DistanceCard({ snapshot }: Props) {
       </View>
 
       {route?.source === 'estimate' && (
-        <Text style={styles.note}>驾车距离为按直线距离的估算值，点下方按钮用高德查看准确路线</Text>
+        <Text style={styles.note}>驾车距离为按直线距离的估算值，点下方按钮用{mapBrand}查看准确路线</Text>
       )}
       {durationText && (
         <Text style={styles.note}>预计车程 {durationText}（仅供参考）</Text>
@@ -105,7 +109,7 @@ export function DistanceCard({ snapshot }: Props) {
 
       <TouchableOpacity style={styles.navBtn} onPress={handleNavigate} activeOpacity={0.85}>
         <Ionicons name="navigate" size={17} color="#fff" />
-        <Text style={styles.navBtnText}>用高德地图导航过去</Text>
+        <Text style={styles.navBtnText}>用{mapBrand}导航过去</Text>
       </TouchableOpacity>
     </View>
   );

@@ -4,7 +4,7 @@ import { WebView } from 'react-native-webview';
 import { Ionicons } from '@expo/vector-icons';
 import { theme } from '@/theme';
 import type { PartnerSnapshot } from '@/lib/types';
-import { wgs84ToGcj02 } from '@/lib/route';
+import { wgs84ToGcj02, outOfChina } from '@/lib/route';
 import leafletJs from '@/lib/leafletJsString';
 import leafletCss from '@/lib/leafletCssString';
 
@@ -32,7 +32,12 @@ export function PartnerMap({ snapshot, moodEmoji }: Props) {
   // 高德瓦片使用 GCJ-02 坐标，先把 WGS-84 转成 GCJ-02
   const rawLat = snapshot?.latitude ?? DEFAULT_LAT;
   const rawLon = snapshot?.longitude ?? DEFAULT_LON;
-  const [glat, glng] = useMemo(() => wgs84ToGcj02(rawLat, rawLon), [rawLat, rawLon]);
+  // 海外坐标不做 GCJ-02 转换（高德偏移只对中国境内有效），且改用 OSM 瓦片
+  const isAbroad = outOfChina(rawLat, rawLon);
+  const [glat, glng] = useMemo(
+    () => (isAbroad ? [rawLat, rawLon] as [number, number] : wgs84ToGcj02(rawLat, rawLon)),
+    [rawLat, rawLon, isAbroad],
+  );
   const emoji = snapshot?.avatarEmoji ?? '📍';
 
   // WebView 重建计数：瓦片未渲染时自增，强制挂载全新 WKWebView
@@ -40,7 +45,11 @@ export function PartnerMap({ snapshot, moodEmoji }: Props) {
   const reloadAttempts = useRef(0);
   const everRendered = useRef(false);
 
-  const html = useMemo(() => buildMapHtml(glat, glng, emoji), [mapKey]); // key 变化时重建 HTML
+  // mapKey 变化（白屏重建）或跨国（切换瓦片源）时重建 HTML
+  const html = useMemo(
+    () => buildMapHtml(glat, glng, emoji, isAbroad),
+    [mapKey, isAbroad], // eslint-disable-line react-hooks/exhaustive-deps
+  );
 
   // 位置更新时，增量刷新 marker 与视野（不重建 WebView）
   React.useEffect(() => {
@@ -150,7 +159,12 @@ export function PartnerMap({ snapshot, moodEmoji }: Props) {
 }
 
 /** 生成 WebView 内的完整 HTML（Leaflet CSS/JS 全部内联） */
-function buildMapHtml(lat: number, lon: number, emoji: string): string {
+function buildMapHtml(lat: number, lon: number, emoji: string, isAbroad: boolean): string {
+  // 国内用高德瓦片（中文标注、GCJ-02）；海外用 OpenStreetMap（全球覆盖、WGS-84）
+  const tileUrl = isAbroad
+    ? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
+    : 'https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}';
+  const tileSubdomains = isAbroad ? '' : "subdomains: ['1','2','3','4'], ";
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -179,8 +193,8 @@ html, body, #map { margin:0; padding:0; width:100%; height:100%; overflow:hidden
     touchZoom:true, scrollWheelZoom:true, doubleClickZoom:true, boxZoom:true,
     tapping:false
   }).setView([${lat}, ${lon}], ${DEFAULT_ZOOM});
-  L.tileLayer('https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}', {
-    subdomains: ['1','2','3','4'], maxZoom: 18, minZoom: 3
+  L.tileLayer('${tileUrl}', {
+    ${tileSubdomains} maxZoom: ${isAbroad ? '19' : '18'}, minZoom: 3
   }).addTo(map);
 
   var icon = L.divIcon({ className:'', html:'<div class="tpin">${emoji}</div>', iconSize:[46,46], iconAnchor:[23,23] });

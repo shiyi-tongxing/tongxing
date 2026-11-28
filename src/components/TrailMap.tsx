@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { WebView } from 'react-native-webview';
 import leafletJs from '@/lib/leafletJsString';
 import leafletCss from '@/lib/leafletCssString';
-import { wgs84ToGcj02 } from '@/lib/route';
+import { wgs84ToGcj02, outOfChina } from '@/lib/route';
 import type { LocationRow } from '@/lib/types';
 
 interface Props {
@@ -33,7 +33,13 @@ export function TrailMap({ points }: Props) {
     return sampled;
   }, [points]);
 
-  const html = useMemo(() => buildTrailHtml(trail), [trail]);
+  // 轨迹首点判断是否海外 → 切换瓦片源（轨迹一般在同一国家或地区）
+  const isAbroad = useMemo(() => {
+    const first = points.find((p) => p.latitude != null && p.longitude != null);
+    return first ? outOfChina(first.latitude, first.longitude) : false;
+  }, [points]);
+
+  const html = useMemo(() => buildTrailHtml(trail, isAbroad), [trail, isAbroad]);
 
   return (
     <View style={styles.wrap}>
@@ -52,11 +58,14 @@ export function TrailMap({ points }: Props) {
   );
 }
 
-function buildTrailHtml(trail: number[][]): string {
+function buildTrailHtml(trail: number[][], isAbroad: boolean): string {
   const hasTrail = trail.length > 0;
   const start = hasTrail ? trail[0] : [31.2304, 121.4737];
-  const end = hasTrail ? trail[trail.length - 1] : start;
   const trailJson = JSON.stringify(trail);
+  const tileUrl = isAbroad
+    ? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
+    : 'https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}';
+  const tileSubdomains = isAbroad ? '' : "subdomains: ['1','2','3','4'], ";
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -79,8 +88,8 @@ html, body, #map { margin:0; padding:0; width:100%; height:100%; overflow:hidden
     zoomControl:true, attributionControl:false,
     touchZoom:true, scrollWheelZoom:true, doubleClickZoom:true, boxZoom:true
   }).setView([${start[0]}, ${start[1]}], 14);
-  L.tileLayer('https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}', {
-    subdomains: ['1','2','3','4'], maxZoom: 18, minZoom: 3
+  L.tileLayer('${tileUrl}', {
+    ${tileSubdomains} maxZoom: ${isAbroad ? '19' : '18'}, minZoom: 3
   }).addTo(map);
   var trail = ${trailJson};
   if (trail.length > 1) {

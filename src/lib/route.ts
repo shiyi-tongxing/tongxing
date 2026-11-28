@@ -3,7 +3,7 @@
  * - 直线距离：见 geo.ts 的 haversineDistance
  * - 驾车/导航距离：优先用免费无需 key 的 OSRM 公共路线服务；
  *   失败时用直线距离 × 绕路系数估算降级。
- * - 一键导航：唤起高德地图 App / 网页（GCJ-02 坐标）。
+ * - 一键导航：国内唤起高德地图，海外唤起 Google Maps。
  */
 
 import { Linking } from 'react-native';
@@ -75,7 +75,8 @@ export async function resolveDrivingDistance(
 const A = 6378245.0;
 const EE = 0.00669342162296594323;
 
-function outOfChina(lat: number, lng: number): boolean {
+/** 坐标是否在中国境外（海外场景：用 OSM 瓦片 / Nominatim / Google Maps） */
+export function outOfChina(lat: number, lng: number): boolean {
   return lng < 73.66 || lng > 135.05 || lat < 3.86 || lat > 53.55;
 }
 function transformLat(x: number, y: number): number {
@@ -114,4 +115,24 @@ export async function openAmapNavigation(toLat: number, toLon: number, name = 'T
   } catch {
     await Linking.openURL(`https://uri.amap.com/navigation?to=${glng},${glat}`);
   }
+}
+
+/** 一键唤起 Google Maps 导航到对方位置（WGS-84，海外通用） */
+export async function openGoogleMapsNavigation(toLat: number, toLon: number, name = 'TA 的位置') {
+  // Google Maps 全球通用，用 WGS-84 原始坐标即可
+  const url = `https://www.google.com/maps/dir/?api=1&destination=${toLat},${toLon}&destination_place_id=&travelmode=driving&destination_name=${encodeURIComponent(name)}`;
+  try {
+    await Linking.openURL(url);
+  } catch {
+    // 兜底：更简单的 universal link
+    await Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${toLat},${toLon}`);
+  }
+}
+
+/** 统一导航入口：国内用高德，海外用 Google Maps */
+export async function openNavigation(toLat: number, toLon: number, name = 'TA 的位置') {
+  if (outOfChina(toLat, toLon)) {
+    return openGoogleMapsNavigation(toLat, toLon, name);
+  }
+  return openAmapNavigation(toLat, toLon, name);
 }

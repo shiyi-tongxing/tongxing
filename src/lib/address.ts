@@ -4,12 +4,13 @@
  * 国内场景用高德网页逆地理接口（免 key），比 OpenStreetMap Nominatim 在国内准得多：
  * 能返回「黑龙江省 大庆市 大同区 纺织街」这种真实地址。返回的坐标需先做
  * WGS-84 → GCJ-02 转换（否则会偏移几百米）。
+ * 海外场景自动切到 OpenStreetMap Nominatim（全球覆盖），返回英文/当地语言地址。
  *
  * 带内存缓存 + AsyncStorage 持久化缓存，避免重复请求、离线时也能显示上次结果。
  * 任何失败都安全降级到坐标字符串，绝不影响定位主流程。
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { wgs84ToGcj02 } from './route';
+import { wgs84ToGcj02, outOfChina } from './route';
 
 const CACHE_KEY = 'couple_address_cache_v1';
 const CACHE_LIMIT = 300;
@@ -99,6 +100,41 @@ async function fetchFromAmap(lat: number, lon: number): Promise<string | null> {
   }
 }
 
+/**
+ * 海外地址反查：OpenStreetMap Nominatim（免费、无需 key、全球覆盖）。
+ * 用 WGS-84 原始坐标（Nominatim 走标准经纬度），返回英文/当地语言地址。
+ * 遵守 Nominatim 使用政策：带 User-Agent、单并发（外层 inFlight 已保证）、失败降级。
+ */
+async function fetchFromNominatim(lat: number, lon: number): Promise<string | null> {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&zoom=16&addressdetails=1&accept-language=zh-CN,en`,
+      {
+        headers: {
+          'User-Agent': 'TongxingCoupleLocation/1.0 (family location sharing app)',
+          'Accept-Language': 'zh-CN,en',
+        },
+        signal: controller.signal,
+      },
+    );
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const json: any = await res.json();
+    if (!json || typeof json.display_name !== 'string') return null;
+    const a = json.address || {};
+    // 优先拼「城市/州/国家」这种短地址，避免 display_name 过长
+    const city = a.city || a.town || a.village || a.county || a.state_district || '';
+    const state = a.state || a.region || '';
+    const country = a.country || '';
+    const short = [city, state, country].filter(Boolean).join(', ');
+    return short || json.display_name;
+  } catch {
+    return null;
+  }
+}
+
 /** 坐标字符串兜底（用户可读的近似位置，而不是裸经纬度） */
 function coordFallback(lat: number, lon: number): string {
   return `位置 ${lat.toFixed(3)}°, ${lon.toFixed(3)}°`;
@@ -120,7 +156,10 @@ export async function formatAddress(lat: number, lon: number, enabled = true): P
   if (pending) return pending;
 
   const task = (async () => {
-    const addr = await fetchFromAmap(lat, lon);
+    // 国内走高德（中文地址准），海外走 Nominatim（全球覆盖）
+    const addr = outOfChina(lat, lon)
+      ? await fetchFromNominatim(lat, lon)
+      : await fetchFromAmap(lat, lon);
     const result = addr || coordFallback(lat, lon);
     await saveCache(key, result);
     inFlight.delete(key);
