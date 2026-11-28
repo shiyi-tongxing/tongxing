@@ -133,8 +133,27 @@ TaskManager.defineTask(LOCATION_TASK_NAME, async ({ data, error }) => {
   }
   const locations = (data as { locations?: Location.LocationObject[] } | null)?.locations;
   const loc = locations?.[locations.length - 1];
-  if (!loc) return;
-  await handleLocationUpdate(await toSample(loc));
+  let sample: LocationSample | null = null;
+
+  // 优先用 expo-location 送来的坐标（iOS / 有 GMS 的安卓）
+  if (loc?.coords && Number.isFinite(loc.coords.latitude) && Number.isFinite(loc.coords.longitude)) {
+    sample = await toSample(loc);
+  } else if (hasNativeLocation()) {
+    // 安卓无 GMS 机型：expo 后台任务拿不到坐标，改用原生 LocationManager 兜底。
+    // 这是荣耀/华为后台也能持续上报的关键。
+    try {
+      const c = await getNativePosition(6000);
+      if (c) sample = await sampleFromCoords(c);
+    } catch (e) {
+      console.warn('[同行] 后台原生定位兜底失败:', e);
+    }
+  }
+
+  if (!sample) {
+    console.warn('[同行] 后台定位任务本次未取得坐标');
+    return;
+  }
+  await handleLocationUpdate(sample);
 });
 
 export async function startBackgroundTracking(): Promise<boolean> {
