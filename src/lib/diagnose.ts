@@ -9,6 +9,7 @@ import { loadSettings } from './settings';
 import { publishCurrentLocationOnce, lastPublishError, lastLocateError, isBackgroundTrackingActive, lastPublishOkAt } from './location';
 import { detectDeviceFamily, deviceModelLabel } from './device';
 import { getNativePosition, getNativeProviderInfo, hasNativeLocation } from './nativeLocation';
+import { diagnoseLiveActivity } from './liveActivity';
 import { Platform } from 'react-native';
 
 export interface DiagResult {
@@ -194,6 +195,25 @@ export async function runDiagnose(): Promise<DiagResult> {
     lastOk = ageMin < 1 ? '刚刚 ✓' : `${ageMin} 分钟前`;
   }
 
+  // —— 灵动岛（Live Activity）状态 ——
+  let liveActivity = '不支持';
+  if (Platform.OS === 'ios') {
+    try {
+      const la = await diagnoseLiveActivity();
+      if (!la.available) {
+        liveActivity = '桥接不可用（构建问题）';
+      } else if (la.systemEnabled === false) {
+        liveActivity = '系统已关闭 ✗（设置→面容ID与密码→实时活动 需打开）';
+      } else if (!la.active) {
+        liveActivity = '未运行（打开APP几秒后会自动启动；确认开关已开、未开低电量模式）';
+      } else {
+        liveActivity = '运行中 ✓';
+      }
+    } catch {
+      liveActivity = '读取失败';
+    }
+  }
+
   const family = detectDeviceFamily();
   const riskyRom = family === 'honor' || family === 'huawei' || family === 'xiaomi' || family === 'oppo' || family === 'vivo';
 
@@ -207,6 +227,7 @@ export async function runDiagnose(): Promise<DiagResult> {
     `定位服务：${providerInfo}`,
     `共享我的位置开关：${settings.shareMyLocation ? '开 ✓' : '关 ✗（去设置打开）'}`,
     `后台服务：${bgTracking}`,
+    `灵动岛：${liveActivity}`,
     `最近一次上报：${lastOk}`,
     `①取定位自检：${locateProbe}`,
     `②直接写库自检：${writeProbe}`,
