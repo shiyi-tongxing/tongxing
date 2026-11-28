@@ -25,6 +25,9 @@ const Native = (NativeModules as any)?.NativeLocation as
       stopContinuous(): void;
       isContinuousRunning(): Promise<boolean>;
       getProviderInfo(): Promise<string>;
+      startForegroundService(minTimeMs: number, minDistanceM: number): void;
+      stopForegroundService(): void;
+      isForegroundServiceRunning(): Promise<boolean>;
     }
   | undefined;
 
@@ -74,6 +77,31 @@ export function stopNativeContinuous(): void {
   try {
     Native?.stopContinuous();
   } catch {}
+}
+
+/** 启动真·后台持续定位前台服务（常驻通知 + 系统 LocationManager，绕开 GMS） */
+export function startNativeForegroundService(minTimeMs = 15000, minDistanceM = 10): boolean {
+  if (!Native) return false;
+  try {
+    Native.startForegroundService(minTimeMs, minDistanceM);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function stopNativeForegroundService(): void {
+  try {
+    Native?.stopForegroundService();
+  } catch {}
+}
+
+export async function isNativeForegroundServiceRunning(): Promise<boolean> {
+  try {
+    return Native ? await Native.isForegroundServiceRunning() : false;
+  } catch {
+    return false;
+  }
 }
 
 export async function isNativeContinuousRunning(): Promise<boolean> {
