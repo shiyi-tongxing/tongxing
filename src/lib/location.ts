@@ -16,6 +16,7 @@ import {
 } from './nativeLocation';
 import {
   FOREGROUND_INTERVAL_MS,
+  LIVE_THRESHOLD_MS,
   LOCATION_ACCURACY,
   LOCATION_INTERVAL_MS,
   LOCATION_TASK_NAME,
@@ -555,7 +556,7 @@ function buildSnapshot(
     network,
     mood,
     moodAt: mood && mood !== 'none' ? updatedAt : null,
-    isLive: Date.now() - updatedAt < 10 * 60_000,
+    isLive: Date.now() - updatedAt < LIVE_THRESHOLD_MS,
   };
 }
 

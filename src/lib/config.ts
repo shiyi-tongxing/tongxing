@@ -22,6 +22,14 @@ export const FOREGROUND_INTERVAL_MS = 15_000;
 /** 定位精度：High 耗电但准确，Balanced 较省电 */
 export const LOCATION_ACCURACY = 100; // meters
 
+/**
+ * 「在线 / 位置可能已过期」判定阈值（毫秒）。
+ * 对方最后一条位置距今超过这个时间才显示「位置可能已过期」。
+ * 放宽到 30 分钟：后台定位慢刷 / iOS 侧载被系统冻结几十分钟都仍视为在线，
+ * 避免频繁误报过期。改为 10 分钟时后台稍有延迟就误报。
+ */
+export const LIVE_THRESHOLD_MS = 30 * 60_000;
+
 /** 判定为「停留」的半径（米）：位置在这个圈内视为停留 */
 export const STAY_RADIUS_METERS = 80;
 
