@@ -13,7 +13,8 @@ interface CaptureNative {
   hasPermission(): Promise<boolean>;
   requestPermission(): Promise<boolean>;
   capture(maxWidth: number, quality: number): Promise<string>;
-  release(): void;
+  release?(): void;
+  releaseSession?(): void;
 }
 
 const AndroidMod = (NativeModules as any)?.ScreenCapture as CaptureNative | undefined;
@@ -67,7 +68,12 @@ export async function captureScreen(maxWidth = 720, quality = 70): Promise<strin
 
 /** 释放截屏会话（重新授权时用） */
 export function releaseCapture(): void {
-  try { mod()?.release(); } catch {}
+  try {
+    const m = mod() as any;
+    if (!m) return;
+    if (typeof m.releaseSession === 'function') m.releaseSession();
+    else if (typeof m.release === 'function') m.release();
+  } catch {}
 }
 
 /** 平台提示文案（iOS 只能截本 App 画面） */

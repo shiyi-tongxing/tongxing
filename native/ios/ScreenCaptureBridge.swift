@@ -50,7 +50,7 @@ class ScreenCaptureBridge: NSObject {
           return
         }
         self.isCapturing = true
-        self.handleFrame(sampleBuffer, type: type)
+        if type == .video { self.handleFrame(sampleBuffer) }
       } completionHandler: { error in
         DispatchQueue.main.async {
           if let error = error {
@@ -87,7 +87,7 @@ class ScreenCaptureBridge: NSObject {
             return
           }
           self.isCapturing = true
-          self.handleFrame(sampleBuffer, type: type)
+          if type == .video { self.handleFrame(sampleBuffer) }
         } completionHandler: { error in
           if let error = error {
             DispatchQueue.main.async {
@@ -119,7 +119,7 @@ class ScreenCaptureBridge: NSObject {
   }
 
   /// 停止截屏会话（设置里「重新授权」时用）
-  @objc func release() {
+  @objc func releaseSession() {
     if #available(iOS 10.0, *) {
       RPScreenRecorder.shared().stopCapture { _ in }
     }
@@ -128,8 +128,7 @@ class ScreenCaptureBridge: NSObject {
   }
 
   /// 把 CMSampleBuffer 转为 JPEG Data，并按 maxWidth 等比缩放
-  private func handleFrame(_ sampleBuffer: CMSampleBuffer, type: RPVideoSampleBufferType) {
-    guard type == .video else { return }
+  private func handleFrame(_ sampleBuffer: CMSampleBuffer) {
     guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
 
     let ciImage = CIImage(cvPixelBuffer: pixelBuffer)

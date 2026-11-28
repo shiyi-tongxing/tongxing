@@ -16,7 +16,7 @@ RCT_EXTERN_METHOD(capture:(int)maxWidth
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 
-RCT_EXTERN_METHOD(release)
+RCT_EXTERN_METHOD(releaseSession)
 
 + (BOOL)requiresMainQueueSetup
 {
