@@ -32,6 +32,9 @@ import {
   subscribeScreenRequests,
   subscribeRequestResponse,
   expireOldRequests,
+  getMyPendingScreenRequests,
+  getScreenShareRequestStatus,
+  getScreenSharesSince,
   type ScreenShareRow,
   type ScreenShareRequest,
 } from './supabase';
@@ -72,30 +75,52 @@ export async function requestPartnerScreen(partnerId: string): Promise<string> {
  * 若未授权先弹系统授权（首次），之后会话内免确认。
  */
 export async function captureAndSend(req: ScreenShareRequest): Promise<{ ok: boolean; error?: string }> {
+  // 无论成功失败，都要给请求一个明确回执（declined），否则请求方会一直转圈等待。
+  const fail = async (error: string): Promise<{ ok: boolean; error: string }> => {
+    try { await respondScreenShareRequest(req.id, 'declined'); } catch {}
+    return { ok: false, error };
+  };
   try {
     const enabled = await isScreenShareEnabled();
-    if (!enabled) {
-      await respondScreenShareRequest(req.id, 'declined');
-      return { ok: false, error: '对方未开启截屏共享' };
-    }
+    if (!enabled) return fail('对方未开启截屏共享');
 
     let granted = await hasCapturePermission();
     if (!granted) {
       granted = await requestCapturePermission();
     }
-    if (!granted) {
-      await respondScreenShareRequest(req.id, 'declined');
-      return { ok: false, error: '截屏授权被拒绝' };
-    }
+    if (!granted) return fail('截屏授权被拒绝');
 
     const base64 = await captureScreen(MAX_WIDTH, QUALITY);
+    if (!base64) return fail('截屏失败，未获取到画面');
     const path = await uploadScreenShot(base64);
     await sendScreenShot(req.requester_id, path, req.id);
     await respondScreenShareRequest(req.id, 'accepted');
     return { ok: true };
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    return fail(e instanceof Error ? e.message : String(e));
   }
+}
+
+/** 明确拒绝请求（开关关闭时回执，避免请求方一直等待） */
+export async function respondDecline(id: string): Promise<void> {
+  try { await respondScreenShareRequest(id, 'declined'); } catch {}
+}
+
+/** 切回前台主动拉：发给我的 pending 请求（覆盖 Realtime 后台断连） */
+export function fetchMyPendingRequests(): Promise<ScreenShareRequest[]> {
+  return getMyPendingScreenRequests();
+}
+
+/** 请求方轮询单个请求状态 */
+export function fetchRequestStatus(
+  id: string,
+): Promise<'pending' | 'accepted' | 'declined' | 'expired' | null> {
+  return getScreenShareRequestStatus(id);
+}
+
+/** 请求方轮询新截图 */
+export function fetchNewScreenShares(sinceIso: string): Promise<ScreenShareRow[]> {
+  return getScreenSharesSince(sinceIso);
 }
 
 /** 拿最新一张对方发来的截屏的可显示 URL */

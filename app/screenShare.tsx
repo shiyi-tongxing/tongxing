@@ -1,46 +1,41 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   SafeAreaView, ScrollView, StyleSheet, View, Text, TouchableOpacity,
-  ActivityIndicator, Alert, Image, Platform,
+  ActivityIndicator, Alert, Image, AppState,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { usePartner } from '@/hooks/usePartner';
 import { theme } from '@/theme';
-import { respondScreenShareRequest } from '@/lib/supabase';
 import {
   initScreenShare,
   isScreenShareEnabled,
   setScreenShareEnabled,
   requestPartnerScreen,
-  captureAndSend,
   loadLatestIncoming,
   resolveScreenUrl,
   onIncomingScreen,
-  onScreenRequest,
   onRequestResponse,
-  platformCaptureNote,
+  fetchRequestStatus,
+  fetchNewScreenShares,
   type ScreenShareRow,
-  type ScreenShareRequest,
 } from '@/lib/screenShare';
 
 export default function ScreenSharePage() {
   const { partner, partnerId } = usePartner();
   const [enabled, setEnabled] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [waiting, setWaiting] = useState(false);
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [imageTime, setImageTime] = useState<string | null>(null);
   const [status, setStatus] = useState<string>('');
-  const autoRef = useRef(false);
-  const respondedIds = useRef<Set<string>>(new Set());
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const requestStartRef = useRef<string>('');
 
   const partnerName = partner?.display_name || 'TA';
 
   const refreshEnabled = useCallback(async () => {
     const v = await isScreenShareEnabled();
     setEnabled(v);
-    autoRef.current = v;
   }, []);
 
   const showImage = useCallback(async (row: ScreenShareRow) => {
@@ -52,66 +47,79 @@ export default function ScreenSharePage() {
     }));
   }, []);
 
-  // 处理收到的请求：自动模式直接截屏回传，否则弹窗确认
-  const handleIncomingRequest = useCallback(async (req: ScreenShareRequest) => {
-    if (respondedIds.current.has(req.id)) return;
-    respondedIds.current.add(req.id);
-    if (req.status !== 'pending') return;
-
-    const doCapture = async () => {
-      setBusy(true);
-      setStatus('正在截屏并发送…');
-      const result = await captureAndSend(req);
-      setBusy(false);
-      setStatus(result.ok ? '已发送给对方' : (result.error ?? '发送失败'));
-    };
-
-    if (autoRef.current) {
-      await doCapture();
-    } else {
-      Alert.alert(
-        `${partnerName} 想看你的屏幕`,
-        `${platformCaptureNote()}\n\n对方会收到一张截图。你可以拒绝。`,
-        [
-          { text: '拒绝', style: 'cancel', onPress: async () => {
-            await respondScreenShareRequest(req.id, 'declined');
-            setStatus('已拒绝');
-          } },
-          { text: '发送截图', onPress: doCapture },
-        ],
-      );
-    }
-  }, [partnerName]);
-
   useEffect(() => {
     initScreenShare().catch(() => {});
     refreshEnabled();
     loadLatestIncoming().then((r) => { if (r) showImage(r.row); }).catch(() => {});
 
+    // 收图监听：对方发来截图时立即显示（全局 hook 负责截屏回传，本页只负责展示）
     const offShares = onIncomingScreen((row) => { showImage(row); });
-    const offReq = onScreenRequest((req) => { handleIncomingRequest(req); });
-    return () => { offShares(); offReq(); };
-  }, [refreshEnabled, showImage, handleIncomingRequest]);
+    // 切回前台主动拉最新截图（覆盖后台 Realtime 断连）
+    const appStateSub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        void loadLatestIncoming().then((r) => { if (r) showImage(r.row); }).catch(() => {});
+      }
+    });
+    return () => {
+      offShares();
+      appStateSub.remove();
+      if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
+    };
+  }, [refreshEnabled, showImage]);
 
   const handleRequest = async () => {
     if (!partnerId) {
       Alert.alert('未绑定伴侣', '请先绑定伴侣再使用');
       return;
     }
-    if (busy || waiting) return;
+    if (waiting) return;
     setWaiting(true);
     setStatus(`已请求 ${partnerName} 的屏幕，等待对方确认…`);
     try {
+      const since = new Date().toISOString();
+      requestStartRef.current = since;
       const reqId = await requestPartnerScreen(partnerId);
-      const off = onRequestResponse(reqId, (st) => {
-        off();
+
+      let settled = false;
+      const stopPoll = () => {
+        if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
+      };
+      const settle = (st: 'accepted' | 'declined' | 'expired') => {
+        if (settled) return;
+        settled = true;
+        stopPoll();
         setWaiting(false);
-        if (st === 'accepted') setStatus(`${partnerName} 正在发送截图…`);
-        else if (st === 'declined') { setStatus('对方拒绝了请求'); Alert.alert('未发送', `${partnerName} 暂时不愿分享屏幕`); }
-        else setStatus('请求已超时');
-      });
-      // 60 秒超时兜底
-      setTimeout(() => { setWaiting(false); }, 60000);
+        if (st === 'accepted') {
+          setStatus(`${partnerName} 正在发送截图…`);
+        } else if (st === 'declined') {
+          setStatus('对方暂时无法分享（可能未开启共享）');
+          Alert.alert('未发送', `${partnerName} 暂时无法分享屏幕，请让 TA 打开 App 并开启「允许共享」`);
+        } else {
+          setStatus('请求已超时');
+        }
+      };
+
+      // 1) Realtime 响应监听（最快路径）
+      const off = onRequestResponse(reqId, settle);
+
+      // 2) 轮询兜底：即使 Realtime 断连，也能查到对方的处理结果和新截图
+      stopPoll();
+      pollRef.current = setInterval(() => {
+        void (async () => {
+          try {
+            const st = await fetchRequestStatus(reqId);
+            if (st === 'accepted' || st === 'declined' || st === 'expired') { off(); settle(st); return; }
+            // 对方可能已发图但状态回执丢失：直接查新截图
+            const rows = await fetchNewScreenShares(requestStartRef.current);
+            if (rows && rows.length > 0) { off(); showImage(rows[0]); settle('accepted'); }
+          } catch {}
+        })();
+      }, 2500);
+
+      // 3) 60 秒超时兜底
+      setTimeout(() => {
+        if (!settled) { off(); settle('expired'); }
+      }, 60000);
     } catch (e) {
       setWaiting(false);
       Alert.alert('请求失败', e instanceof Error ? e.message : String(e));
@@ -122,7 +130,6 @@ export default function ScreenSharePage() {
     const next = !enabled;
     await setScreenShareEnabled(next);
     setEnabled(next);
-    autoRef.current = next;
     Alert.alert(
       next ? '已开启自动截屏' : '已关闭自动截屏',
       next
@@ -154,17 +161,17 @@ export default function ScreenSharePage() {
         </View>
 
         <TouchableOpacity
-          style={[styles.requestBtn, (busy || waiting) && styles.requestBtnDisabled]}
+          style={[styles.requestBtn, waiting && styles.requestBtnDisabled]}
           onPress={handleRequest}
-          disabled={busy || waiting}
+          disabled={waiting}
         >
-          {(busy || waiting) ? (
+          {waiting ? (
             <ActivityIndicator color="#fff" />
           ) : (
             <Ionicons name="eye-outline" size={22} color="#fff" />
           )}
           <Text style={styles.requestBtnText}>
-            {waiting ? '等待对方确认…' : busy ? '处理中…' : `请求看 ${partnerName} 的屏幕`}
+            {waiting ? '等待对方确认…' : `请求看 ${partnerName} 的屏幕`}
           </Text>
         </TouchableOpacity>
 

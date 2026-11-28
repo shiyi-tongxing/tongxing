@@ -735,3 +735,43 @@ export let currentUserIdCache: string | null = null;
 export function setCurrentUserIdCache(id: string | null): void {
   currentUserIdCache = id;
 }
+
+/** 查发给我的、仍处于 pending 的截屏请求（切回前台时主动拉，绕开 Realtime 断连） */
+export async function getMyPendingScreenRequests(): Promise<ScreenShareRequest[]> {
+  const me = currentUserIdCache ?? (await getMyUserId());
+  if (!me) return [];
+  const { data } = await supabase
+    .from('screen_share_requests')
+    .select('*')
+    .eq('target_id', me)
+    .eq('status', 'pending')
+    .order('created_at', { ascending: false })
+    .limit(5);
+  return (data ?? []) as ScreenShareRequest[];
+}
+
+/** 查单个请求状态（请求方轮询用，代替只靠 Realtime UPDATE） */
+export async function getScreenShareRequestStatus(
+  id: string,
+): Promise<'pending' | 'accepted' | 'declined' | 'expired' | null> {
+  const { data } = await supabase
+    .from('screen_share_requests')
+    .select('status')
+    .eq('id', id)
+    .maybeSingle();
+  return (data?.status as 'pending' | 'accepted' | 'declined' | 'expired') ?? null;
+}
+
+/** 查某个时间点之后发给我的新截图（请求方轮询收图，绕开 Realtime 断连） */
+export async function getScreenSharesSince(sinceIso: string): Promise<ScreenShareRow[]> {
+  const me = currentUserIdCache ?? (await getMyUserId());
+  if (!me) return [];
+  const { data } = await supabase
+    .from('screen_shares')
+    .select('*')
+    .eq('to_id', me)
+    .gt('created_at', sinceIso)
+    .order('created_at', { ascending: false })
+    .limit(5);
+  return (data ?? []) as ScreenShareRow[];
+}
