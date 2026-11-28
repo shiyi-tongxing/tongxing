@@ -213,7 +213,13 @@ export function PartnerProvider({ children }: { children: React.ReactNode }) {
         // 不能只在「开启后台定位」时才申请——很多用户只在前台用，也要能收到提醒。
         void requestNotificationPermission().catch(() => {});
         if (!mounted) return;
-        const granted = await isBackgroundPermissionGranted().catch(() => false);
+        let granted = await isBackgroundPermissionGranted().catch(() => false);
+        if (!granted) {
+          // 主动申请一次后台（始终）权限，覆盖「用户从没点过开启按钮 / 只给了使用期间权限」的情况。
+          // iOS 会弹「始终允许」对话框；已有权限则不会重复打扰。
+          const perm = await requestLocationPermissions().catch(() => ({ foreground: false, background: false }));
+          granted = perm.background;
+        }
         if (mounted) setPermissionGranted(granted);
         // 只要有定位权限（前台即可）就启动前台追踪并上报，
         // 不再依赖后台权限——否则重装后只给「使用时允许」会完全不上报。
@@ -223,7 +229,14 @@ export function PartnerProvider({ children }: { children: React.ReactNode }) {
         void publishCurrentLocationOnce();
         if (granted) {
           const active = await isBackgroundTrackingActive().catch(() => false);
-          if (mounted) setTracking(active);
+          if (active) {
+            if (mounted) setTracking(true);
+          } else {
+            // 关键修复：覆盖安装 / 系统清理后，已注册的后台定位任务会被清除。
+            // 必须在启动时自动恢复，否则只剩前台追踪，APP 一关就不更新位置。
+            const started = await startBackgroundTracking().catch(() => false);
+            if (mounted) setTracking(started);
+          }
         }
       } catch (e) {
         console.warn('[同行] 初始化异常（已放行首页）:', e);
@@ -245,10 +258,24 @@ export function PartnerProvider({ children }: { children: React.ReactNode }) {
   // 从后台切回前台时自动刷新：除了位置和停留，也重新拉取自己的资料，
   // 避免后台休眠期间漏掉「对方刚绑定/解绑」的实时事件导致界面不同步。
   useEffect(() => {
+    const ensureBackground = async () => {
+      const granted = await isBackgroundPermissionGranted().catch(() => false);
+      if (!granted) return;
+      const active = await isBackgroundTrackingActive().catch(() => false);
+      if (!active) {
+        const started = await startBackgroundTracking().catch(() => false);
+        if (started) setTracking(true);
+      }
+    };
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
         void refresh();
         void reloadProfile();
+        // 切回前台时顺带确认后台任务还在，被系统清掉就立即拉起
+        void ensureBackground();
+      } else if (state === 'background' || state === 'inactive') {
+        // 刚切到后台时主动确保后台定位任务已注册，避免这一刻断档
+        void ensureBackground();
       }
     });
     return () => sub.remove();
