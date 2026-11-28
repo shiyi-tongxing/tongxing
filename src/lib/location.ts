@@ -2,12 +2,16 @@ import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import * as Battery from 'expo-battery';
 import * as Network from 'expo-network';
-import { Linking, Platform } from 'react-native';
+import { Linking, Platform, NativeEventEmitter, NativeModules } from 'react-native';
 import {
   getNativePosition,
   startNativeContinuous,
   stopNativeContinuous,
+  startNativeForegroundService,
+  stopNativeForegroundService,
+  isNativeForegroundServiceRunning,
   hasNativeLocation,
+  NATIVE_LOCATION_EVENT,
   type NativeCoords,
 } from './nativeLocation';
 import {
@@ -156,11 +160,53 @@ TaskManager.defineTask(LOCATION_TASK_NAME, async ({ data, error }) => {
   await handleLocationUpdate(sample);
 });
 
+/**
+ * 原生前台服务的坐标订阅（安卓真·后台）。
+ * 前台服务用系统 LocationManager 定位并回传此事件，JS 收到后照常走 Supabase 上报。
+ * token 由 JS 侧 Supabase SDK 自动刷新，原生层不碰认证。
+ */
+let fgServiceSub: { remove: () => void } | null = null;
+let fgServiceListenerAttached = false;
+
+function attachForegroundServiceListener(): void {
+  if (fgServiceListenerAttached) return;
+  try {
+    const nativeMod = (NativeModules as any)?.NativeLocation;
+    if (!nativeMod) return;
+    const emitter = new NativeEventEmitter(nativeMod);
+    fgServiceSub = emitter.addListener(NATIVE_LOCATION_EVENT, (c: NativeCoords) => {
+      if (!c || !Number.isFinite(c.latitude) || !Number.isFinite(c.longitude)) return;
+      if (Math.abs(c.latitude) < 0.01 && Math.abs(c.longitude) < 0.01) return;
+      void sampleFromCoords(c).then(handleLocationUpdate);
+    });
+    fgServiceListenerAttached = true;
+  } catch (e) {
+    console.warn('[同行] 前台服务定位监听挂载失败:', e);
+  }
+}
+
 export async function startBackgroundTracking(): Promise<boolean> {
-  const isRunning = await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME);
+  // ── 安卓：用真·原生前台服务（绕开 GMS），这是无 GMS 机型后台更新的唯一可靠路径 ──
+  if (hasNativeLocation()) {
+    attachForegroundServiceListener();
+    const ok = startNativeForegroundService(LOCATION_INTERVAL_MS, LOCATION_ACCURACY);
+    if (ok) return true;
+    // 原生服务启动失败时，退回 expo 后台任务（有 GMS 的机型仍可能成功）
+  }
+
+  // ── iOS / 原生服务不可用：expo-location 后台任务 ──
+  const isRunning = await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME).catch(() => false);
   if (isRunning) return true;
-  const granted = await isBackgroundPermissionGranted();
-  if (!granted) return false;
+  let granted = await isBackgroundPermissionGranted().catch(() => false);
+  if (!granted) {
+    // 权限状态可能是 undetermined：主动申请一次「始终允许」，侧载首次启动常见
+    const perm = await Location.requestBackgroundPermissionsAsync().catch(() => null);
+    granted = perm?.status === 'granted';
+  }
+  if (!granted) {
+    console.warn('[同行] 后台定位未启动：未获得后台定位权限');
+    return false;
+  }
 
   await Location.startLocationUpdatesAsync(LOCATION_TASK_NAME, {
     accuracy: Location.Accuracy.High,
@@ -178,12 +224,23 @@ export async function startBackgroundTracking(): Promise<boolean> {
 }
 
 export async function stopBackgroundTracking(): Promise<void> {
-  const isRunning = await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME);
+  if (hasNativeLocation()) {
+    stopNativeForegroundService();
+    fgServiceSub?.remove();
+    fgServiceSub = null;
+    fgServiceListenerAttached = false;
+  }
+  const isRunning = await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME).catch(() => false);
   if (isRunning) await Location.stopLocationUpdatesAsync(LOCATION_TASK_NAME);
 }
 
 export async function isBackgroundTrackingActive(): Promise<boolean> {
-  return Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME);
+  // 安卓：以原生前台服务是否运行为准
+  if (hasNativeLocation()) {
+    const running = await isNativeForegroundServiceRunning();
+    if (running) return true;
+  }
+  return Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME).catch(() => false);
 }
 
 /**
@@ -389,8 +446,15 @@ async function sampleFromCoords(c: NativeCoords): Promise<LocationSample> {
 /** ---------- 定位后的统一处理（前台/后台共用） ---------- */
 
 let handling = false;
+/** 前台追踪与后台前台服务可能同时来坐标，按采集时间去重，避免重复写库 */
+let lastHandledRecordedAt = 0;
 
 export async function handleLocationUpdate(sample: LocationSample): Promise<void> {
+  // 去重：同一批定位（时间戳相同/极近）只处理一次，防止双份定位重复上报
+  const ts = sample.recordedAt;
+  if (Number.isFinite(ts) && ts > 0 && Math.abs(ts - lastHandledRecordedAt) < 1500) return;
+  if (Number.isFinite(ts) && ts > 0) lastHandledRecordedAt = ts;
+
   // 第 1 步：上报自己的位置。独立于 handling 锁，绝不因为刷新伴侣数据而被跳过。
   await ensureSignedIn();
   await publishMyLocation(sample);
