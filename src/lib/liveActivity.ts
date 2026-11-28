@@ -96,6 +96,34 @@ export async function syncLiveActivityFromSnapshot(
   }
 }
 
+/**
+ * v29：主动确保灵动岛已启动。
+ * 进入首页 / 切回前台 / 配对成功时调用，传入当前快照。
+ * 这样即便定位更新回调暂时没触发（如后台被冻结），只要有快照就能把灵动岛拉起来。
+ */
+export async function ensureLiveActivity(
+  snap: PartnerSnapshot | null,
+  settings: DisplaySettings,
+): Promise<void> {
+  if (!snap) return;
+  await syncLiveActivityFromSnapshot(snap, settings);
+}
+
+/** 灵动岛运行状态诊断：可用性 / 系统开关 / 是否在跑 */
+export async function diagnoseLiveActivity(): Promise<{
+  available: boolean;
+  systemEnabled: boolean | null;
+  active: boolean;
+}> {
+  const b = getBridge();
+  if (!b) return { available: false, systemEnabled: null, active: false };
+  const [systemEnabled, active] = await Promise.all([
+    areActivitiesEnabled().catch(() => null),
+    b.isActive().catch(() => false),
+  ]);
+  return { available: true, systemEnabled, active };
+}
+
 /** 设置页开关切换时主动同步：打开时按当前快照启动，关闭时结束 */
 export async function syncLiveActivity(enabled: boolean): Promise<void> {
   const b = getBridge();
