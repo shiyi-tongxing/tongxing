@@ -1,4 +1,4 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { StyleSheet, View, TouchableOpacity, Text } from 'react-native';
 import { WebView } from 'react-native-webview';
 import { Ionicons } from '@expo/vector-icons';
@@ -22,6 +22,10 @@ const DEFAULT_ZOOM = 15;
  * 地图组件：WebView 内联 Leaflet + 高德瓦片。
  * 不依赖 Google Play 服务（GMS），国内安卓机（华为/小米等）可正常显示；iOS 同样适用。
  * Leaflet 资源已内联，无额外网络依赖；瓦片走高德公开瓦片服务（免 key）。
+ *
+ * v29 修复 iOS 偶发白屏：
+ *  - WebView 加载完成后探测瓦片是否真正渲染，未渲染则自动重建（最多 2 次）。
+ *  - 用 key 强制重建 WKWebView，绕开偶发的内联脚本未执行问题。
  */
 export function PartnerMap({ snapshot, moodEmoji }: Props) {
   const webRef = useRef<WebView>(null);
@@ -31,7 +35,12 @@ export function PartnerMap({ snapshot, moodEmoji }: Props) {
   const [glat, glng] = useMemo(() => wgs84ToGcj02(rawLat, rawLon), [rawLat, rawLon]);
   const emoji = snapshot?.avatarEmoji ?? '📍';
 
-  const html = useMemo(() => buildMapHtml(glat, glng, emoji), []); // 初始 HTML 只构建一次
+  // WebView 重建计数：瓦片未渲染时自增，强制挂载全新 WKWebView
+  const [mapKey, setMapKey] = useState(0);
+  const reloadAttempts = useRef(0);
+  const everRendered = useRef(false);
+
+  const html = useMemo(() => buildMapHtml(glat, glng, emoji), [mapKey]); // key 变化时重建 HTML
 
   // 位置更新时，增量刷新 marker 与视野（不重建 WebView）
   React.useEffect(() => {
@@ -40,7 +49,6 @@ export function PartnerMap({ snapshot, moodEmoji }: Props) {
   }, [glat, glng, emoji]);
 
   // 点报平安后，在头像位置弹出中文心情标签（几秒后自动消失）。
-  // 注意：坐标不在这里传，由 WebView 内主 marker 实时提供，保证与头像完全重合、零偏移。
   const moodNonce = moodEmoji?.nonce;
   React.useEffect(() => {
     if (!moodEmoji) return;
@@ -54,9 +62,45 @@ export function PartnerMap({ snapshot, moodEmoji }: Props) {
     );
   };
 
+  // 瓦片渲染检测：注入脚本读取 Leaflet 已加载的瓦片数量，回传原生。
+  // 若为 0（白屏），自动重建 WebView；已成功渲染过则不再干预后续偶发抖动。
+  const checkRendered = () => {
+    webRef.current?.injectJavaScript(`
+      (function(){
+        try {
+          var tiles = document.querySelectorAll('img.leaflet-tile-loaded').length;
+          window.ReactNativeWebView && window.ReactNativeWebView.postMessage(
+            JSON.stringify({ type:'tilecheck', loaded: tiles })
+          );
+        } catch(e) {
+          window.ReactNativeWebView && window.ReactNativeWebView.postMessage(
+            JSON.stringify({ type:'tilecheck', loaded: 0 })
+          );
+        }
+      })();
+    `);
+  };
+
+  const onMessage = (event: { nativeEvent: { data: string } }) => {
+    let msg: { type?: string; loaded?: number } = {};
+    try { msg = JSON.parse(event.nativeEvent.data); } catch { return; }
+    if (msg.type !== 'tilecheck') return;
+    if ((msg.loaded ?? 0) > 0) {
+      everRendered.current = true;
+      reloadAttempts.current = 0;
+      return;
+    }
+    // 白屏：尚未成功渲染过，且重试次数未超上限 → 重建 WebView
+    if (!everRendered.current && reloadAttempts.current < 2) {
+      reloadAttempts.current += 1;
+      setTimeout(() => setMapKey((k) => k + 1), 300);
+    }
+  };
+
   return (
     <View style={styles.wrap}>
       <WebView
+        key={mapKey}
         ref={webRef}
         source={{ html }}
         style={StyleSheet.absoluteFill}
@@ -68,8 +112,9 @@ export function PartnerMap({ snapshot, moodEmoji }: Props) {
         showsVerticalScrollIndicator={false}
         mediaPlaybackRequiresUserAction={false}
         onShouldStartLoadWithRequest={() => true}
+        onMessage={onMessage}
         onLoadEnd={() => {
-          // WebView 加载完成后补发一次：位置刷新 + 心情图标（首次挂载时 effect 可能早于加载）
+          // 加载完成后补发位置与心情图标（首次挂载时 effect 可能早于加载）
           webRef.current?.injectJavaScript(
             `window.__updatePartner && window.__updatePartner(${glat}, ${glng}, ${JSON.stringify(emoji)});`,
           );
@@ -77,6 +122,15 @@ export function PartnerMap({ snapshot, moodEmoji }: Props) {
             webRef.current?.injectJavaScript(
               `window.__showMoodPin && window.__showMoodPin(${JSON.stringify(moodEmoji.label || '平安')});`,
             );
+          }
+          // 延迟探测瓦片渲染结果（给网络瓦片一点加载时间）
+          setTimeout(checkRendered, 1800);
+        }}
+        onError={() => {
+          // WebView 本身加载失败 → 也尝试重建一次
+          if (!everRendered.current && reloadAttempts.current < 2) {
+            reloadAttempts.current += 1;
+            setTimeout(() => setMapKey((k) => k + 1), 300);
           }
         }}
       />
@@ -120,7 +174,6 @@ html, body, #map { margin:0; padding:0; width:100%; height:100%; overflow:hidden
 <div id="map"></div>
 <script>${leafletJs}</script>
 <script>
-  // 需求4：开启双指缩放 / 滚轮缩放 / 双击缩放，安卓与 iOS 都能缩放地图
   var map = L.map('map', {
     zoomControl:false, attributionControl:false,
     touchZoom:true, scrollWheelZoom:true, doubleClickZoom:true, boxZoom:true,
@@ -144,16 +197,11 @@ html, body, #map { margin:0; padding:0; width:100%; height:100%; overflow:hidden
   window.__locatePartner = function(la, lo) {
     map.flyTo([la, lo], ${DEFAULT_ZOOM}, { duration: 0.6 });
   };
-  // 点报平安后，在「对方头像正上方」弹出一个中文心情气泡，几秒后自动消失。
-  // 关键修复：坐标直接取主 marker 的实时位置 marker.getLatLng()，绝不再单独传坐标，
-  // 避免与头像错位；不做 flyTo（地图不动，杜绝视觉偏移）；不用 emoji（杜绝方框乱码）。
   var moodLayer = null;
   window.__showMoodPin = function(label) {
     if (moodLayer) { map.removeLayer(moodLayer); moodLayer = null; }
     var pos = marker.getLatLng();
     var safe = String(label || '平安').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-    // 固定宽度气泡，用 iconAnchor 让气泡底部尖端正对头像中心：水平居中(宽/2)、垂直在头像上方
-    // 中文短标签最多 4 字，宽度固定 120px 足够，绝不会被挤成方框
     var pin = L.divIcon({
       className:'mood-bubble-wrap',
       html:'<div class="mood-bubble"><div class="mood-pin">'+safe+'</div></div>',
@@ -163,6 +211,8 @@ html, body, #map { margin:0; padding:0; width:100%; height:100%; overflow:hidden
     moodLayer = m;
     setTimeout(function(){ if (moodLayer === m) { map.removeLayer(m); moodLayer = null; } }, 4000);
   };
+  // 供原生探测：当前已加载的瓦片数
+  window.__tileCount = function(){ return document.querySelectorAll('img.leaflet-tile-loaded').length; };
 </script>
 </body>
 </html>`;
