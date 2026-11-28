@@ -238,6 +238,17 @@ export default function HomeScreen() {
               <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
             </TouchableOpacity>
 
+            <TouchableOpacity style={styles.momentsCard} onPress={() => router.push('/screenShare')}>
+              <View style={styles.momentsIcon}>
+                <Ionicons name="camera-outline" size={22} color={theme.colors.orange} />
+              </View>
+              <View style={styles.momentsText}>
+                <Text style={styles.momentsTitle}>实时截屏</Text>
+                <Text style={styles.momentsSub}>请求对方屏幕截图 · 安卓整屏 / iPhone 本 App 界面</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
+            </TouchableOpacity>
+
             {!tracking && (
               <TouchableOpacity style={styles.enableCard} onPress={handleEnable} disabled={enabling}>
                 {enabling ? (

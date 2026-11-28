@@ -21,6 +21,9 @@ const {
 
 const BRIDGE_SWIFT = 'LiveActivityBridge.swift';
 const BRIDGE_OBJC = 'LiveActivityBridge.m';
+// v32：实时截屏桥接（iOS 侧截本 App 画面）
+const CAPTURE_SWIFT = 'ScreenCaptureBridge.swift';
+const CAPTURE_OBJC = 'ScreenCaptureBridge.m';
 
 function readBridgeSource(projectRoot, name) {
   const candidates = [
@@ -64,22 +67,21 @@ function withBridgeHeader(config) {
 /** 2. 注入桥接源文件到主 target */
 function withBridgeSources(config) {
   const projectRoot = config._internal?.projectRoot || process.cwd();
-  const swift = readBridgeSource(projectRoot, BRIDGE_SWIFT);
-  const objc = readBridgeSource(projectRoot, BRIDGE_OBJC);
+  const sources = [
+    [BRIDGE_SWIFT, readBridgeSource(projectRoot, BRIDGE_SWIFT)],
+    [BRIDGE_OBJC, readBridgeSource(projectRoot, BRIDGE_OBJC)],
+    [CAPTURE_SWIFT, readBridgeSource(projectRoot, CAPTURE_SWIFT)],
+    [CAPTURE_OBJC, readBridgeSource(projectRoot, CAPTURE_OBJC)],
+  ];
 
-  if (swift) {
-    config = withBuildSourceFile(config, {
-      filePath: BRIDGE_SWIFT,
-      contents: swift,
-      overwrite: true,
-    });
-  }
-  if (objc) {
-    config = withBuildSourceFile(config, {
-      filePath: BRIDGE_OBJC,
-      contents: objc,
-      overwrite: true,
-    });
+  for (const [name, contents] of sources) {
+    if (contents) {
+      config = withBuildSourceFile(config, {
+        filePath: name,
+        contents: contents,
+        overwrite: true,
+      });
+    }
   }
   return config;
 }

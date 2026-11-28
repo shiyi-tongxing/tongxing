@@ -1,0 +1,78 @@
+/**
+ * 原生截屏桥接封装。
+ * - 安卓：ScreenCapture 模块，MediaProjection 截整屏（含其他 App）
+ * - iOS：ScreenCaptureBridge 模块，ReplayKit 截本 App 界面（系统限制，无法截其他 App）
+ *
+ * 两端统一暴露：isAvailable / hasPermission / requestPermission / capture / release。
+ * capture 返回 JPEG 的 base64 字符串。
+ */
+import { NativeModules, Platform } from 'react-native';
+
+interface CaptureNative {
+  isAvailable(): Promise<boolean>;
+  hasPermission(): Promise<boolean>;
+  requestPermission(): Promise<boolean>;
+  capture(maxWidth: number, quality: number): Promise<string>;
+  release(): void;
+}
+
+const AndroidMod = (NativeModules as any)?.ScreenCapture as CaptureNative | undefined;
+const IosMod = (NativeModules as any)?.ScreenCaptureBridge as CaptureNative | undefined;
+
+function mod(): CaptureNative | undefined {
+  return Platform.OS === 'android' ? AndroidMod : IosMod;
+}
+
+/** 当前平台是否具备原生截屏能力（新包才有；旧包返回 false） */
+export async function isCaptureAvailable(): Promise<boolean> {
+  const m = mod();
+  if (!m) return false;
+  try {
+    return await m.isAvailable();
+  } catch {
+    return false;
+  }
+}
+
+/** 是否已获得截屏授权（进程内会话） */
+export async function hasCapturePermission(): Promise<boolean> {
+  const m = mod();
+  if (!m) return false;
+  try {
+    return await m.hasPermission();
+  } catch {
+    return false;
+  }
+}
+
+/** 请求截屏授权（首次会弹系统对话框） */
+export async function requestCapturePermission(): Promise<boolean> {
+  const m = mod();
+  if (!m) return false;
+  try {
+    return await m.requestPermission();
+  } catch {
+    return false;
+  }
+}
+
+/** 截取屏幕，返回 JPEG base64。maxWidth 控制宽度，quality 0-100 */
+export async function captureScreen(maxWidth = 720, quality = 70): Promise<string> {
+  const m = mod();
+  if (!m) throw new Error('当前安装包不支持截屏，请升级到最新版');
+  const b64 = await m.capture(maxWidth, quality);
+  if (!b64 || typeof b64 !== 'string') throw new Error('截屏返回为空');
+  return b64;
+}
+
+/** 释放截屏会话（重新授权时用） */
+export function releaseCapture(): void {
+  try { mod()?.release(); } catch {}
+}
+
+/** 平台提示文案（iOS 只能截本 App 画面） */
+export function captureScopeLabel(): string {
+  return Platform.OS === 'android'
+    ? '截取整个手机屏幕'
+    : '截取本 App 界面（iOS 系统限制）';
+}

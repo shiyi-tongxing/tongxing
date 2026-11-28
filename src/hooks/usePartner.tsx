@@ -210,6 +210,8 @@ export function PartnerProvider({ children }: { children: React.ReactNode }) {
         }
         await initApp();
         await Promise.all([reloadProfile(), reloadSettings()]);
+        // 截屏共享：缓存当前用户 id，供 Realtime 订阅过滤用（失败不影响主流程）
+        void import('@/lib/screenShare').then((m) => m.initScreenShare()).catch(() => {});
         // 提醒类功能（失联/低电量/到家离开/SOS）依赖通知权限，
         // 不能只在「开启后台定位」时才申请——很多用户只在前台用，也要能收到提醒。
         void requestNotificationPermission().catch(() => {});

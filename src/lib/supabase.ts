@@ -546,3 +546,192 @@ export function subscribeCoupleAnniversaries(onChange: () => void): () => void {
     if (channel) { try { void supabase.removeChannel(channel); } catch {} }
   };
 }
+
+/** ==================== 实时截屏共享 ==================== */
+
+export interface ScreenShareRequest {
+  id: string;
+  requester_id: string;
+  target_id: string;
+  status: 'pending' | 'accepted' | 'declined' | 'expired';
+  created_at: string;
+  responded_at: string | null;
+}
+
+export interface ScreenShareRow {
+  id: string;
+  from_id: string;
+  to_id: string;
+  request_id: string | null;
+  storage_path: string;
+  created_at: string;
+}
+
+/** 发起「看 TA 屏幕」请求：插一条 pending 记录，对方 Realtime 收到 */
+export async function createScreenShareRequest(targetId: string): Promise<string> {
+  const me = await ensureSignedIn();
+  const { data, error } = await supabase
+    .from('screen_share_requests')
+    .insert({ requester_id: me, target_id: targetId, status: 'pending' })
+    .select('id')
+    .single();
+  if (error) throw new Error('发起请求失败：' + error.message);
+  return (data as { id: string }).id;
+}
+
+/** 响应请求：接受 / 拒绝 */
+export async function respondScreenShareRequest(
+  id: string,
+  status: 'accepted' | 'declined',
+): Promise<void> {
+  const { error } = await supabase
+    .from('screen_share_requests')
+    .update({ status, responded_at: new Date().toISOString() })
+    .eq('id', id);
+  if (error) throw new Error('响应请求失败：' + error.message);
+}
+
+/** 把过期的 pending 请求标记 expired（超过 60 秒没人响应） */
+export async function expireOldRequests(): Promise<void> {
+  const cutoff = new Date(Date.now() - 60_000).toISOString();
+  await supabase
+    .from('screen_share_requests')
+    .update({ status: 'expired' })
+    .eq('status', 'pending')
+    .lt('created_at', cutoff);
+}
+
+/** 上传截屏图片到私有 bucket，返回 storage_path */
+export async function uploadScreenShot(base64Jpeg: string): Promise<string> {
+  const me = await ensureSignedIn();
+  const bytes = Uint8Array.from(atob(base64Jpeg), (c) => c.charCodeAt(0));
+  const path = `${me}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+  const { error } = await supabase.storage
+    .from('screen-shots')
+    .upload(path, bytes, { contentType: 'image/jpeg', upsert: false });
+  if (error) throw new Error('上传截屏失败：' + error.message);
+  return path;
+}
+
+/** 发送截屏给对方：写一条记录 + 拿签名 URL */
+export async function sendScreenShot(
+  toId: string,
+  storagePath: string,
+  requestId: string | null,
+): Promise<ScreenShareRow> {
+  const me = await ensureSignedIn();
+  const { data, error } = await supabase
+    .from('screen_shares')
+    .insert({ from_id: me, to_id: toId, storage_path: storagePath, request_id: requestId })
+    .select('*')
+    .single();
+  if (error) throw new Error('发送截屏失败：' + error.message);
+  return data as ScreenShareRow;
+}
+
+/** 取最新的截屏（对方发给我的） */
+export async function getLatestScreenShare(): Promise<ScreenShareRow | null> {
+  const me = await getMyUserId();
+  if (!me) return null;
+  const { data } = await supabase
+    .from('screen_shares')
+    .select('*')
+    .eq('to_id', me)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  return data as ScreenShareRow | null;
+}
+
+/** 取私有图片的签名 URL（有效期 5 分钟） */
+export async function getScreenShotUrl(storagePath: string): Promise<string | null> {
+  const { data, error } = await supabase.storage
+    .from('screen-shots')
+    .createSignedUrl(storagePath, 300);
+  if (error || !data) return null;
+  return data.signedUrl;
+}
+
+/** 订阅：发给我的新截屏 */
+export function subscribeScreenShares(onNew: (row: ScreenShareRow) => void): () => void {
+  const me = currentUserIdCache;
+  if (!me) return () => {};
+  const topic = `screen-shares-${me}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  let channel: ReturnType<typeof supabase.channel> | null = null;
+  try {
+    channel = supabase.channel(topic);
+    channel.on(
+      'postgres_changes',
+      { event: 'INSERT', schema: 'public', table: 'screen_shares', filter: `to_id=eq.${me}` },
+      (payload: RealtimePostgresChangesPayload<Record<string, unknown>>) => {
+        try { onNew(payload.new as unknown as ScreenShareRow); } catch {}
+      },
+    );
+    channel.subscribe();
+  } catch (e) {
+    console.warn('[同行] 订阅截屏失败:', e);
+  }
+  return () => {
+    if (channel) { try { void supabase.removeChannel(channel); } catch {} }
+  };
+}
+
+/** 订阅：发给我的截屏请求（target_id = 我） */
+export function subscribeScreenRequests(
+  onRequest: (row: ScreenShareRequest) => void,
+): () => void {
+  const me = currentUserIdCache;
+  if (!me) return () => {};
+  const topic = `screen-requests-${me}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  let channel: ReturnType<typeof supabase.channel> | null = null;
+  try {
+    channel = supabase.channel(topic);
+    channel.on(
+      'postgres_changes',
+      { event: 'INSERT', schema: 'public', table: 'screen_share_requests', filter: `target_id=eq.${me}` },
+      (payload: RealtimePostgresChangesPayload<Record<string, unknown>>) => {
+        try { onRequest(payload.new as unknown as ScreenShareRequest); } catch {}
+      },
+    );
+    channel.subscribe();
+  } catch (e) {
+    console.warn('[同行] 订阅截屏请求失败:', e);
+  }
+  return () => {
+    if (channel) { try { void supabase.removeChannel(channel); } catch {} }
+  };
+}
+
+/** 订阅：请求的响应状态变化（requester_id = 我） */
+export function subscribeRequestResponse(
+  requestId: string,
+  onResponse: (status: 'accepted' | 'declined' | 'expired') => void,
+): () => void {
+  const topic = `screen-resp-${requestId}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  let channel: ReturnType<typeof supabase.channel> | null = null;
+  try {
+    channel = supabase.channel(topic);
+    channel.on(
+      'postgres_changes',
+      { event: 'UPDATE', schema: 'public', table: 'screen_share_requests', filter: `id=eq.${requestId}` },
+      (payload: RealtimePostgresChangesPayload<Record<string, unknown>>) => {
+        try {
+          const st = (payload.new as Record<string, unknown>)?.status;
+          if (st === 'accepted' || st === 'declined' || st === 'expired') onResponse(st);
+        } catch {}
+      },
+    );
+    channel.subscribe();
+  } catch (e) {
+    console.warn('[同行] 订阅请求响应失败:', e);
+  }
+  return () => {
+    if (channel) { try { void supabase.removeChannel(channel); } catch {} }
+  };
+}
+
+/** 当前用户 id 缓存（供订阅函数在同步上下文里用），初始化后由 screenShare.ts 设置 */
+export let currentUserIdCache: string | null = null;
+export function setCurrentUserIdCache(id: string | null): void {
+  currentUserIdCache = id;
+}
