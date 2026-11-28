@@ -183,10 +183,10 @@ export async function runDiagnose(): Promise<DiagResult> {
   try {
     const active = await isBackgroundTrackingActive();
     bgTracking = active
-      ? '运行中 ✓'
+      ? '运行中 ✓（原生前台服务保活）'
       : Platform.OS === 'ios'
         ? '未运行 ✗（请授权「始终」并勿上划关闭 APP）'
-        : '未运行 ✗（后台服务可能被冻结）';
+        : '未运行 ✗（请打开 APP 一次以拉起后台服务）';
   } catch {
     bgTracking = '读取失败';
   }
