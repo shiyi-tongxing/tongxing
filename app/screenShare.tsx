@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   SafeAreaView, ScrollView, StyleSheet, View, Text, TouchableOpacity,
-  ActivityIndicator, Alert, Image, AppState,
+  ActivityIndicator, Alert, Image, AppState, Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
@@ -19,8 +19,14 @@ import {
   fetchRequestStatus,
   fetchScreenSharesByRequest,
   diagnoseShare,
+  resetCapturePermission,
   type ScreenShareRow,
 } from '@/lib/screenShare';
+import {
+  isCaptureAvailable,
+  hasCapturePermission,
+  requestCapturePermission,
+} from '@/lib/nativeScreenCapture';
 
 export default function ScreenSharePage() {
   const { partner, partnerId } = usePartner();
@@ -30,8 +36,41 @@ export default function ScreenSharePage() {
   const [imageTime, setImageTime] = useState<string | null>(null);
   const [status, setStatus] = useState<string>('');
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // 安卓截屏授权状态：系统 MediaProjection 授权是进程内缓存的，进程被回收后需重新授权
+  const [capAvailable, setCapAvailable] = useState(false);
+  const [capGranted, setCapGranted] = useState(false);
+  const [authorizing, setAuthorizing] = useState(false);
 
   const partnerName = partner?.display_name || 'TA';
+  const isAndroid = Platform.OS === 'android';
+
+  // 刷新安卓截屏授权状态
+  const refreshCapState = useCallback(async () => {
+    if (Platform.OS !== 'android') return;
+    try {
+      setCapAvailable(await isCaptureAvailable());
+      setCapGranted(await hasCapturePermission());
+    } catch {}
+  }, []);
+
+  // 主动授权：用户在前台点按钮触发系统弹窗，点「立即开始」后授权成功，
+  // 后续后台自动截屏即可复用该授权，避免后台弹窗无人确认导致超时。
+  const authorizeCapture = async () => {
+    setAuthorizing(true);
+    try {
+      const ok = await requestCapturePermission();
+      setCapGranted(ok);
+      if (ok) {
+        Alert.alert('授权成功', '截屏已授权，之后对方请求时会自动截一张发过去。');
+      } else {
+        Alert.alert('未获得授权', '请在弹出的系统对话框里点「立即开始」（不是 App 里的开关）。');
+      }
+    } catch (e) {
+      Alert.alert('授权失败', e instanceof Error ? e.message : String(e));
+    } finally {
+      setAuthorizing(false);
+    }
+  };
 
   const refreshEnabled = useCallback(async () => {
     const v = await isScreenShareEnabled();
@@ -50,6 +89,7 @@ export default function ScreenSharePage() {
   useEffect(() => {
     initScreenShare().catch(() => {});
     refreshEnabled();
+    void refreshCapState();
     loadLatestIncoming().then((r) => { if (r) showImage(r.row); }).catch(() => {});
 
     // 收图监听：对方发来截图时立即显示（全局 hook 负责截屏回传，本页只负责展示）
@@ -58,6 +98,7 @@ export default function ScreenSharePage() {
     const appStateSub = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
         void loadLatestIncoming().then((r) => { if (r) showImage(r.row); }).catch(() => {});
+        void refreshCapState();
       }
     });
     return () => {
@@ -238,6 +279,40 @@ export default function ScreenSharePage() {
           )}
         </View>
 
+        {/* 安卓截屏授权：必须用户在前台主动点，系统弹窗点「立即开始」后才有截屏能力 */}
+        {isAndroid && capAvailable && (
+          <View style={styles.authCard}>
+            <View style={styles.authIcon}>
+              <Ionicons
+                name={capGranted ? 'checkmark-circle' : 'warning-outline'}
+                size={22}
+                color={capGranted ? theme.colors.green : theme.colors.primary}
+              />
+            </View>
+            <View style={styles.authText}>
+              <Text style={styles.authTitle}>
+                {capGranted ? '截屏已授权' : '需先授权截屏（重要）'}
+              </Text>
+              <Text style={styles.authSub}>
+                {capGranted
+                  ? '对方请求时可自动截屏回传'
+                  : '点右侧按钮 → 系统弹窗点「立即开始」，否则对方看不到你的屏幕'}
+              </Text>
+            </View>
+            <TouchableOpacity
+              style={styles.authBtn}
+              onPress={capGranted ? () => { resetCapturePermission(); void refreshCapState(); } : authorizeCapture}
+              disabled={authorizing}
+            >
+              {authorizing ? (
+                <ActivityIndicator size="small" color={theme.colors.primary} />
+              ) : (
+                <Text style={styles.authBtnText}>{capGranted ? '重授权' : '去授权'}</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        )}
+
         <TouchableOpacity style={styles.settingRow} onPress={toggleEnabled}>
           <View style={styles.settingIcon}>
             <Ionicons name="shield-outline" size={20} color={enabled ? theme.colors.green : theme.colors.textSub} />
@@ -286,7 +361,14 @@ const styles = StyleSheet.create({
   image: { width: '100%', height: 320, borderRadius: 12, backgroundColor: '#1a1a1a' },
   imageEmpty: { height: 200, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.colors.bg, borderRadius: 12 },
   imageEmptyText: { color: theme.colors.textSub, fontSize: theme.font.sm, marginTop: 10 },
-  settingRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: theme.colors.card, margin: 16, marginTop: 0, borderRadius: theme.radius.md, padding: 14, gap: 12 },
+  authCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: theme.colors.card, margin: 16, marginTop: 6, borderRadius: theme.radius.md, padding: 14, gap: 10 },
+  authIcon: { width: 34, height: 34, borderRadius: 17, backgroundColor: theme.colors.primarySoft, alignItems: 'center', justifyContent: 'center' },
+  authText: { flex: 1 },
+  authTitle: { fontSize: theme.font.sm, fontWeight: '700', color: theme.colors.text },
+  authSub: { fontSize: theme.font.xs, color: theme.colors.textSub, marginTop: 3, lineHeight: 15 },
+  authBtn: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 14, backgroundColor: theme.colors.primarySoft, alignItems: 'center', justifyContent: 'center', minWidth: 62 },
+  authBtnText: { color: theme.colors.primary, fontSize: theme.font.xs, fontWeight: '700' },
+  settingRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: theme.colors.card, margin: 16, marginTop: 8, borderRadius: theme.radius.md, padding: 14, gap: 12 },
   settingIcon: { width: 36, height: 36, borderRadius: 18, backgroundColor: theme.colors.primarySoft, alignItems: 'center', justifyContent: 'center' },
   settingText: { flex: 1 },
   settingTitle: { fontSize: theme.font.sm, fontWeight: '700', color: theme.colors.text },
