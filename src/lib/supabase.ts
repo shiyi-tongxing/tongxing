@@ -789,7 +789,8 @@ export async function getScreenShareRequestStatus(
   return { status, errorMsg };
 }
 
-/** 查某个时间点之后发给我的新截图（请求方轮询收图，绕开 Realtime 断连） */
+/** 查某个时间点之后发给我的新截图（请求方轮询收图，绕开 Realtime 断连）
+ *  注意：客户端时钟可能与服务端不一致，此函数保留仅作兼容；收图优先用 getScreenSharesByRequest。 */
 export async function getScreenSharesSince(sinceIso: string): Promise<ScreenShareRow[]> {
   const me = currentUserIdCache ?? (await getMyUserId());
   if (!me) return [];
@@ -801,4 +802,40 @@ export async function getScreenSharesSince(sinceIso: string): Promise<ScreenShar
     .order('created_at', { ascending: false })
     .limit(5);
   return (data ?? []) as ScreenShareRow[];
+}
+
+/** 按请求 id 精确查本次请求对应的截图（最可靠：不依赖客户端时钟）。
+ *  被请求方发图时会把 request_id 一并写入，请求方据此精准定位，杜绝「时间差导致查不到图」。 */
+export async function getScreenSharesByRequest(requestId: string): Promise<ScreenShareRow[]> {
+  const { data } = await supabase
+    .from('screen_shares')
+    .select('*')
+    .eq('request_id', requestId)
+    .order('created_at', { ascending: false })
+    .limit(5);
+  return (data ?? []) as ScreenShareRow[];
+}
+
+/** 诊断：取指定请求的最新状态 + 对应截图数量，供请求方超时后自助排查 */
+export async function diagnoseScreenShare(requestId: string): Promise<{
+  status: string | null;
+  errorMsg?: string;
+  createdAt?: string;
+  respondedAt?: string;
+  shotCount: number;
+}> {
+  const req = await supabase
+    .from('screen_share_requests')
+    .select('status, error_msg, created_at, responded_at')
+    .eq('id', requestId)
+    .maybeSingle();
+  const row = (req.data ?? {}) as Record<string, unknown>;
+  const shots = await getScreenSharesByRequest(requestId);
+  return {
+    status: (row.status as string) ?? null,
+    errorMsg: typeof row.error_msg === 'string' ? (row.error_msg as string) : undefined,
+    createdAt: typeof row.created_at === 'string' ? (row.created_at as string) : undefined,
+    respondedAt: typeof row.responded_at === 'string' ? (row.responded_at as string) : undefined,
+    shotCount: shots.length,
+  };
 }
