@@ -22,7 +22,7 @@ import { clearWidgetData } from '@/lib/widgetBridge';
 import { requestNotificationPermission } from '@/lib/notifications';
 import { isLiveActivityAvailable, syncLiveActivity } from '@/lib/liveActivity';
 import {
-  pickLockScreenBackground,
+  setTransparentBg,
   removeLockScreenBackground,
   hasLockScreenBackground,
   getLastLockScreenBgError,
@@ -45,37 +45,32 @@ export default function SettingsScreen() {
 
   const onLockScreenBg = () => {
     Alert.alert(
-      '锁屏卡片背景图',
-      hasBg ? '当前使用自定义背景图。要更换还是恢复默认？' : '选一张照片作为锁屏位置卡片的背景，让 TA 的位置显示在你们的照片上。',
+      '锁屏卡片透明背景',
+      hasBg
+        ? '当前已开启透明模式：锁屏位置卡片会透出你的壁纸颜色。要恢复默认深色卡片吗？'
+        : '开启后，锁屏位置卡片会变成透明，直接透出你的锁屏壁纸颜色，让 TA 的位置和壁纸融为一体。\n\n（Apple 不允许在实时活动卡片里铺自定义照片，透明是能实现的效果。）',
       hasBg
         ? [
             { text: '取消' },
-            { text: '恢复默认', onPress: doRemoveBg },
-            { text: '更换照片', onPress: doPickBg },
+            { text: '恢复默认深色', onPress: doRemoveBg },
           ]
         : [
             { text: '取消' },
-            { text: '从相册选图', onPress: doPickBg },
+            { text: '开启透明', onPress: doEnableTransparent },
           ],
     );
   };
 
-  const doPickBg = async () => {
+  const doEnableTransparent = async () => {
     setPickingBg(true);
     try {
-      const ok = await pickLockScreenBackground();
-      if (ok === null) return; // 用户取消
+      const ok = await setTransparentBg(true);
       if (ok) {
         setHasBg(true);
-        Alert.alert('已设置', '锁屏卡片背景图已更新，锁屏或下拉通知即可看到。');
+        Alert.alert('已开启', '锁屏卡片已变透明，会透出你的壁纸颜色。锁屏或下拉通知即可看到。');
       } else {
         const reason = getLastLockScreenBgError();
-        Alert.alert(
-          '设置失败',
-          reason
-            ? `原因：${reason}\n\n（可截图发我，便于定位）`
-            : '请确认已允许访问相册，且灵动岛显示开关已打开。',
-        );
+        Alert.alert('开启失败', reason || '请确认灵动岛显示开关已打开。');
       }
     } finally {
       setPickingBg(false);
@@ -181,11 +176,11 @@ export default function SettingsScreen() {
 
         {liveActivityAvailable && settings.dynamicIsland && (
           <TouchableOpacity style={styles.rowButton} onPress={onLockScreenBg} disabled={pickingBg}>
-            <Ionicons name="image-outline" size={20} color={theme.colors.orange} />
+            <Ionicons name="color-wand-outline" size={20} color={theme.colors.orange} />
             <View style={styles.rowButtonText}>
-              <Text style={styles.rowButtonTitle}>锁屏卡片背景图</Text>
+              <Text style={styles.rowButtonTitle}>锁屏卡片透明背景</Text>
               <Text style={styles.rowButtonSub}>
-                {pickingBg ? '正在读取照片…' : hasBg ? '已自定义 · 点此更换或恢复默认' : '选一张照片铺在锁屏位置卡片背后'}
+                {pickingBg ? '正在设置…' : hasBg ? '已开启 · 卡片透出壁纸，点此恢复默认' : '开启后卡片透明，透出你的锁屏壁纸颜色'}
               </Text>
             </View>
             <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
