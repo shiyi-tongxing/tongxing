@@ -17,7 +17,8 @@ import {
   onIncomingScreen,
   onRequestResponse,
   fetchRequestStatus,
-  fetchNewScreenShares,
+  fetchScreenSharesByRequest,
+  diagnoseShare,
   type ScreenShareRow,
 } from '@/lib/screenShare';
 
@@ -29,7 +30,6 @@ export default function ScreenSharePage() {
   const [imageTime, setImageTime] = useState<string | null>(null);
   const [status, setStatus] = useState<string>('');
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const requestStartRef = useRef<string>('');
 
   const partnerName = partner?.display_name || 'TA';
 
@@ -76,8 +76,6 @@ export default function ScreenSharePage() {
     setWaiting(true);
     setStatus(`已请求 ${partnerName} 的屏幕，等待对方确认…`);
     try {
-      const since = new Date().toISOString();
-      requestStartRef.current = since;
       const reqId = await requestPartnerScreen(partnerId);
 
       let settled = false;      // 请求已有明确结论（拒绝/超时），停止一切
@@ -88,10 +86,10 @@ export default function ScreenSharePage() {
       };
       const cleanup = () => { stopPoll(); offResp?.(); setWaiting(false); };
 
-      // 主动拉取本次请求之后的新截图，拿到就显示并结束
+      // 按 request_id 精确拉取本次请求对应的截图（不依赖手机时钟，最可靠）
       const pullNewImage = async (): Promise<boolean> => {
         try {
-          const rows = await fetchNewScreenShares(requestStartRef.current);
+          const rows = await fetchScreenSharesByRequest(reqId);
           if (rows && rows.length > 0) {
             await showImage(rows[0]);
             imageGot = true;
@@ -103,22 +101,41 @@ export default function ScreenSharePage() {
         return false;
       };
 
+      // 超时/失败时做一次诊断，给出准确原因（先确认不是「图已到但没显示」）
+      const diagnoseAndReport = async (fallback: string) => {
+        let reason = fallback;
+        try {
+          const d = await diagnoseShare(reqId);
+          if (d.shotCount > 0) {
+            // 对方其实已经发图了：立即拉一次图，多数情况是 Realtime 事件漏了
+            const got = await pullNewImage();
+            if (got) return;
+          }
+          if (d.errorMsg) reason = d.errorMsg;
+          else if (d.status === 'pending') reason = `${partnerName} 的手机没有响应请求，请确认 TA 的 App 在前台、且「允许看我的屏幕」已打开`;
+          else if (d.status === 'declined') reason = `${partnerName} 拒绝了本次截屏，或截屏授权未完成`;
+        } catch {}
+        setStatus('对方截屏失败：' + reason);
+        Alert.alert('未发送成功', reason);
+      };
+
       // 处理最终失败结论
       const fail = (errorMsg?: string) => {
         if (settled || imageGot) return;
         settled = true;
         cleanup();
-        const reason = errorMsg
-          ? errorMsg
-          : `${partnerName} 暂时无法分享屏幕，请让 TA 打开 App 并开启「允许共享」`;
-        setStatus('对方截屏失败：' + reason);
-        Alert.alert('未发送成功', reason);
+        if (errorMsg) {
+          setStatus('对方截屏失败：' + errorMsg);
+          Alert.alert('未发送成功', errorMsg);
+        } else {
+          void diagnoseAndReport(`${partnerName} 暂时无法分享屏幕，请让 TA 打开 App 并开启「允许共享」`);
+        }
       };
 
       const onResp = (st: 'accepted' | 'declined' | 'expired', errorMsg?: string) => {
         if (settled || imageGot) return;
         if (st === 'declined') { fail(errorMsg); return; }
-        if (st === 'expired') { if (!settled) { settled = true; setStatus('请求已超时'); cleanup(); } return; }
+        if (st === 'expired') { if (!settled) { settled = true; void diagnoseAndReport('请求已超时'); } return; }
         if (st === 'accepted') {
           // 关键修复：对方已接受 → 立即主动拉图，不再傻等后台 Realtime 事件
           setStatus(`${partnerName} 正在发送截图…`);
@@ -136,7 +153,7 @@ export default function ScreenSharePage() {
           try {
             const { status, errorMsg } = await fetchRequestStatus(reqId);
             if (status === 'declined') { fail(errorMsg); return; }
-            if (status === 'expired') { if (!settled) { settled = true; setStatus('请求已超时'); cleanup(); } return; }
+            if (status === 'expired') { if (!settled) { settled = true; void diagnoseAndReport('请求已超时'); } return; }
             if (status === 'accepted') setStatus(`${partnerName} 正在发送截图…`);
             // 无论状态如何，都持续查图：对方可能先发图、回执丢失或后台推送断连
             await pullNewImage();
@@ -144,10 +161,10 @@ export default function ScreenSharePage() {
         })();
       }, 2000);
 
-      // 3) 60 秒超时兜底
+      // 3) 90 秒超时兜底（给安卓端首次截屏授权留足时间），超时后先诊断再报告
       setTimeout(() => {
-        if (!settled && !imageGot) { settled = true; setStatus('请求已超时'); cleanup(); }
-      }, 60000);
+        if (!settled && !imageGot) { settled = true; void diagnoseAndReport('请求已超时'); }
+      }, 90000);
     } catch (e) {
       setWaiting(false);
       Alert.alert('请求失败', e instanceof Error ? e.message : String(e));
