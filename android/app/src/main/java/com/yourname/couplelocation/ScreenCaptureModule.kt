@@ -141,6 +141,17 @@ class ScreenCaptureModule(private val reactContext: ReactApplicationContext) :
         promise.resolve(Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP)
     }
 
+    /**
+     * v52：App 冷启动 / 进入截屏页时调用，若有磁盘凭证则预热常驻服务与投影，
+     * 让进程存活期间免授权。无凭证时静默返回，不打扰用户。
+     */
+    @ReactMethod
+    fun warmUp(promise: Promise) {
+        val hasCred = resultData != null || cachedProjection != null || restoreCredential(reactContext)
+        if (hasCred && cachedProjection == null) warmupProjection()
+        promise.resolve(hasCred)
+    }
+
     /** 是否已经拿到投影授权。内存凭证、缓存投影、磁盘凭证三者有其一即算已授权。 */
     @ReactMethod
     fun hasPermission(promise: Promise) {
@@ -187,6 +198,9 @@ class ScreenCaptureModule(private val reactContext: ReactApplicationContext) :
             Companion.lastError = ""
             persistCredential(reactContext, resultCode, data)
             p.resolve(true)
+            // v52：授权成功后立即预热——启动常驻前台服务并创建投影对象长期持有。
+            // 只要进程不被杀、投影不被系统 stop，后续所有截屏复用同一投影，无需再授权。
+            warmupProjection()
         } else {
             Companion.lastError = if (resultCode == Activity.RESULT_CANCELED)
                 "CANCELED: 系统授权框被取消，请在弹窗点「立即开始」"
@@ -196,6 +210,62 @@ class ScreenCaptureModule(private val reactContext: ReactApplicationContext) :
     }
 
     override fun onNewIntent(intent: Intent) {}
+
+    /**
+     * v52 常驻保活：授权成功后立即在后台启动前台服务并创建投影对象长期持有。
+     * 关键：MediaProjection 的授权 token 一次性，但拿到的投影对象可反复使用；
+     * 只要进程存活、投影未被系统 stop，之后每次截屏都复用，不再弹授权框。
+     * 放到后台线程执行，因为 startCaptureForegroundService 内有阻塞等待。
+     */
+    private fun warmupProjection() {
+        Thread {
+            synchronized(captureLock) {
+                if (cachedProjection == null) {
+                    try {
+                        probe("WARMUP_BEGIN")
+                        if (!startCaptureForegroundService()) {
+                            probe("WARMUP_FGS_FAIL")
+                        } else {
+                            val data = Companion.resultData
+                            if (data == null) {
+                                probe("WARMUP_NO_DATA")
+                            } else {
+                                val mpm = reactContext.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                                val p = try {
+                                    mpm.getMediaProjection(Companion.resultCode, data)
+                                } catch (sec: SecurityException) {
+                                    // 预热阶段 token 失效：清凭证，等下次截屏明确提示重授权
+                                    clearCredential(reactContext)
+                                    Companion.resultData = null
+                                    probe("WARMUP_TOKEN_EXPIRED")
+                                    null
+                                }
+                                if (p != null) {
+                                    registerStopCallback(p)
+                                    cachedProjection = p
+                                    probe("WARMUP_OK 投影已常驻")
+                                }
+                            }
+                        }
+                    } catch (e: Throwable) {
+                        probe("WARMUP_FAIL ${e.message}")
+                    }
+                }
+            }
+        }.start()
+    }
+
+    /** 注册投影被系统停止时的回调：只清内存投影，保留磁盘凭证供下次恢复 */
+    private fun registerStopCallback(p: MediaProjection) {
+        try {
+            p.registerCallback(object : MediaProjection.Callback() {
+                override fun onStop() {
+                    cachedProjection = null
+                    Companion.lastError = "PROJECTION_STOPPED: 投影被系统停止，下次截屏将自动恢复"
+                }
+            }, mainHandler)
+        } catch (_: Exception) {}
+    }
 
     /** 读取最近一次授权/截屏失败的真实原因，供 UI 精确提示 */
     @ReactMethod
@@ -284,15 +354,15 @@ class ScreenCaptureModule(private val reactContext: ReactApplicationContext) :
         val released = java.util.concurrent.atomic.AtomicBoolean(false)
 
         // 资源释放统一 post 到主线程，与 ImageReader 回调串行。
-        // 关键：只释放 vd/reader 和前台服务，【不 stop 投影】——投影要长期复用。
+        // v52 关键：只释放本次截屏的 vd/reader；【不 stop 投影、不停前台服务】——
+        // 两者都要长期常驻，进程存活期间后续截屏零授权复用。仅用户主动「重新授权」(release) 才停。
         fun scheduleRelease() {
             mainHandler.post {
                 if (!released.compareAndSet(false, true)) return@post
                 try { reader?.setOnImageAvailableListener(null, null) } catch (_: Exception) {}
                 try { vd?.release() } catch (_: Exception) {}
                 try { reader?.close() } catch (_: Exception) {}
-                stopCaptureForegroundService()
-                probe("RELEASED")
+                probe("RELEASED (投影与服务常驻)")
                 captureBusy = false
             }
         }
@@ -343,18 +413,8 @@ class ScreenCaptureModule(private val reactContext: ReactApplicationContext) :
                     rejectOnce("TOKEN_EXPIRED", "截屏授权已失效（手机重启所致），请点「去授权」重新授权一次")
                     return
                 }
-                // 系统主动停止投影时清空缓存，下次截屏会明确要求重新授权，而非对着失效投影崩溃
-                try {
-                    projection?.registerCallback(object : MediaProjection.Callback() {
-                        override fun onStop() {
-                            // 只清内存投影，保留磁盘凭证：进程退到后台被清理是常见场景，
-                            // 此时手机没重启、token 仍有效，下次截屏从磁盘恢复即可，无需重新授权。
-                            // 只有 getMediaProjection 真正抛 SecurityException 时才清磁盘凭证。
-                            cachedProjection = null
-                            Companion.lastError = "PROJECTION_STOPPED: 投影已被系统停止，将自动恢复"
-                        }
-                    }, mainHandler)
-                } catch (_: Exception) {}
+                // 系统主动停止投影时只清内存投影，保留磁盘凭证供下次自动恢复
+                registerStopCallback(projection!!)
                 cachedProjection = projection
                 probe("PROJECTION_NEW")
             } else {
