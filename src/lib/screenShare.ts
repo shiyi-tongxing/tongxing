@@ -15,7 +15,6 @@ import {
   captureScreen,
   hasCapturePermission,
   requestCapturePermission,
-  isCaptureAvailable,
   captureScopeLabel,
   releaseCapture,
 } from './nativeScreenCapture';
@@ -63,10 +62,10 @@ export async function initScreenShare(): Promise<void> {
   void expireOldRequests().catch(() => {});
 }
 
-/** A 发起请求：返回 requestId，供订阅响应 */
+/** A 发起请求：返回 requestId，供订阅响应。
+ *  注意：能否截屏取决于「对方」（被请求方）的设备，请求方无需也无法预知，
+ *  因此这里不做任何本机能力检查——只要能写请求表即可。 */
 export async function requestPartnerScreen(partnerId: string): Promise<string> {
-  const available = await isCaptureAvailable();
-  if (!available) throw new Error('对方需升级到支持截屏的新版本');
   return createScreenShareRequest(partnerId);
 }
 
@@ -77,7 +76,7 @@ export async function requestPartnerScreen(partnerId: string): Promise<string> {
 export async function captureAndSend(req: ScreenShareRequest): Promise<{ ok: boolean; error?: string }> {
   // 无论成功失败，都要给请求一个明确回执（declined），否则请求方会一直转圈等待。
   const fail = async (error: string): Promise<{ ok: boolean; error: string }> => {
-    try { await respondScreenShareRequest(req.id, 'declined'); } catch {}
+    try { await respondScreenShareRequest(req.id, 'declined', error); } catch {}
     return { ok: false, error };
   };
   try {
@@ -111,10 +110,10 @@ export function fetchMyPendingRequests(): Promise<ScreenShareRequest[]> {
   return getMyPendingScreenRequests();
 }
 
-/** 请求方轮询单个请求状态 */
+/** 请求方轮询单个请求状态（含失败原因） */
 export function fetchRequestStatus(
   id: string,
-): Promise<'pending' | 'accepted' | 'declined' | 'expired' | null> {
+): Promise<{ status: 'pending' | 'accepted' | 'declined' | 'expired' | null; errorMsg?: string }> {
   return getScreenShareRequestStatus(id);
 }
 

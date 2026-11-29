@@ -80,45 +80,73 @@ export default function ScreenSharePage() {
       requestStartRef.current = since;
       const reqId = await requestPartnerScreen(partnerId);
 
-      let settled = false;
+      let settled = false;      // 请求已有明确结论（拒绝/超时），停止一切
+      let imageGot = false;     // 已拿到图片
+      let offResp: (() => void) | null = null;
       const stopPoll = () => {
         if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
       };
-      const settle = (st: 'accepted' | 'declined' | 'expired') => {
-        if (settled) return;
+      const cleanup = () => { stopPoll(); offResp?.(); setWaiting(false); };
+
+      // 主动拉取本次请求之后的新截图，拿到就显示并结束
+      const pullNewImage = async (): Promise<boolean> => {
+        try {
+          const rows = await fetchNewScreenShares(requestStartRef.current);
+          if (rows && rows.length > 0) {
+            await showImage(rows[0]);
+            imageGot = true;
+            setStatus('已收到截图');
+            cleanup();
+            return true;
+          }
+        } catch {}
+        return false;
+      };
+
+      // 处理最终失败结论
+      const fail = (errorMsg?: string) => {
+        if (settled || imageGot) return;
         settled = true;
-        stopPoll();
-        setWaiting(false);
+        cleanup();
+        const reason = errorMsg
+          ? errorMsg
+          : `${partnerName} 暂时无法分享屏幕，请让 TA 打开 App 并开启「允许共享」`;
+        setStatus('对方截屏失败：' + reason);
+        Alert.alert('未发送成功', reason);
+      };
+
+      const onResp = (st: 'accepted' | 'declined' | 'expired', errorMsg?: string) => {
+        if (settled || imageGot) return;
+        if (st === 'declined') { fail(errorMsg); return; }
+        if (st === 'expired') { if (!settled) { settled = true; setStatus('请求已超时'); cleanup(); } return; }
         if (st === 'accepted') {
+          // 关键修复：对方已接受 → 立即主动拉图，不再傻等后台 Realtime 事件
           setStatus(`${partnerName} 正在发送截图…`);
-        } else if (st === 'declined') {
-          setStatus('对方暂时无法分享（可能未开启共享）');
-          Alert.alert('未发送', `${partnerName} 暂时无法分享屏幕，请让 TA 打开 App 并开启「允许共享」`);
-        } else {
-          setStatus('请求已超时');
+          void pullNewImage();
         }
       };
 
       // 1) Realtime 响应监听（最快路径）
-      const off = onRequestResponse(reqId, settle);
+      offResp = onRequestResponse(reqId, onResp);
 
-      // 2) 轮询兜底：即使 Realtime 断连，也能查到对方的处理结果和新截图
+      // 2) 轮询兜底：不依赖 Realtime，状态与图片都主动查
       stopPoll();
       pollRef.current = setInterval(() => {
         void (async () => {
           try {
-            const st = await fetchRequestStatus(reqId);
-            if (st === 'accepted' || st === 'declined' || st === 'expired') { off(); settle(st); return; }
-            // 对方可能已发图但状态回执丢失：直接查新截图
-            const rows = await fetchNewScreenShares(requestStartRef.current);
-            if (rows && rows.length > 0) { off(); showImage(rows[0]); settle('accepted'); }
+            const { status, errorMsg } = await fetchRequestStatus(reqId);
+            if (status === 'declined') { fail(errorMsg); return; }
+            if (status === 'expired') { if (!settled) { settled = true; setStatus('请求已超时'); cleanup(); } return; }
+            if (status === 'accepted') setStatus(`${partnerName} 正在发送截图…`);
+            // 无论状态如何，都持续查图：对方可能先发图、回执丢失或后台推送断连
+            await pullNewImage();
           } catch {}
         })();
-      }, 2500);
+      }, 2000);
 
       // 3) 60 秒超时兜底
       setTimeout(() => {
-        if (!settled) { off(); settle('expired'); }
+        if (!settled && !imageGot) { settled = true; setStatus('请求已超时'); cleanup(); }
       }, 60000);
     } catch (e) {
       setWaiting(false);

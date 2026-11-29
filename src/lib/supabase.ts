@@ -556,6 +556,7 @@ export interface ScreenShareRequest {
   status: 'pending' | 'accepted' | 'declined' | 'expired';
   created_at: string;
   responded_at: string | null;
+  error_msg?: string | null;
 }
 
 export interface ScreenShareRow {
@@ -579,14 +580,25 @@ export async function createScreenShareRequest(targetId: string): Promise<string
   return (data as { id: string }).id;
 }
 
-/** 响应请求：接受 / 拒绝 */
+/** 响应请求：接受 / 拒绝。errorMsg 用于把截屏失败原因回传给请求方（列可能不存在，自动忽略） */
 export async function respondScreenShareRequest(
   id: string,
   status: 'accepted' | 'declined',
+  errorMsg?: string,
 ): Promise<void> {
+  const base: Record<string, unknown> = { status, responded_at: new Date().toISOString() };
+  // 先尝试写失败原因；若用户尚未执行含 error_msg 列的新 SQL，则自动回退到只写状态，
+  // 保证 declined/accepted 一定能落库，请求方不会因列不存在而干等超时。
+  if (errorMsg) {
+    const withMsg = await supabase
+      .from('screen_share_requests')
+      .update({ ...base, error_msg: errorMsg.slice(0, 200) })
+      .eq('id', id);
+    if (!withMsg.error) return;
+  }
   const { error } = await supabase
     .from('screen_share_requests')
-    .update({ status, responded_at: new Date().toISOString() })
+    .update(base)
     .eq('id', id);
   if (error) throw new Error('响应请求失败：' + error.message);
 }
@@ -705,7 +717,7 @@ export function subscribeScreenRequests(
 /** 订阅：请求的响应状态变化（requester_id = 我） */
 export function subscribeRequestResponse(
   requestId: string,
-  onResponse: (status: 'accepted' | 'declined' | 'expired') => void,
+  onResponse: (status: 'accepted' | 'declined' | 'expired', errorMsg?: string) => void,
 ): () => void {
   const topic = `screen-resp-${requestId}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   let channel: ReturnType<typeof supabase.channel> | null = null;
@@ -716,8 +728,12 @@ export function subscribeRequestResponse(
       { event: 'UPDATE', schema: 'public', table: 'screen_share_requests', filter: `id=eq.${requestId}` },
       (payload: RealtimePostgresChangesPayload<Record<string, unknown>>) => {
         try {
-          const st = (payload.new as Record<string, unknown>)?.status;
-          if (st === 'accepted' || st === 'declined' || st === 'expired') onResponse(st);
+          const row = (payload.new as Record<string, unknown>) ?? {};
+          const st = row.status;
+          if (st === 'accepted' || st === 'declined' || st === 'expired') {
+            const em = typeof row.error_msg === 'string' ? row.error_msg : undefined;
+            onResponse(st, em);
+          }
         } catch {}
       },
     );
@@ -750,16 +766,27 @@ export async function getMyPendingScreenRequests(): Promise<ScreenShareRequest[]
   return (data ?? []) as ScreenShareRequest[];
 }
 
-/** 查单个请求状态（请求方轮询用，代替只靠 Realtime UPDATE） */
+/** 查单个请求状态 + 失败原因（请求方轮询用，代替只靠 Realtime UPDATE） */
 export async function getScreenShareRequestStatus(
   id: string,
-): Promise<'pending' | 'accepted' | 'declined' | 'expired' | null> {
-  const { data } = await supabase
+): Promise<{ status: 'pending' | 'accepted' | 'declined' | 'expired' | null; errorMsg?: string }> {
+  // 先尝试带 error_msg 查询；列不存在时回退到只查 status（兼容未执行新 SQL 的用户）
+  let query = await supabase
     .from('screen_share_requests')
-    .select('status')
+    .select('status, error_msg')
     .eq('id', id)
     .maybeSingle();
-  return (data?.status as 'pending' | 'accepted' | 'declined' | 'expired') ?? null;
+  if (query.error) {
+    query = await supabase
+      .from('screen_share_requests')
+      .select('status')
+      .eq('id', id)
+      .maybeSingle();
+  }
+  const row = query.data as Record<string, unknown> | null;
+  const status = (row?.status as 'pending' | 'accepted' | 'declined' | 'expired') ?? null;
+  const errorMsg = typeof row?.error_msg === 'string' ? (row.error_msg as string) : undefined;
+  return { status, errorMsg };
 }
 
 /** 查某个时间点之后发给我的新截图（请求方轮询收图，绕开 Realtime 断连） */

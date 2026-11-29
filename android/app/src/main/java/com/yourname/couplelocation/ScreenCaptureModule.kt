@@ -51,6 +51,12 @@ class ScreenCaptureModule(private val reactContext: ReactApplicationContext) :
 
     override fun getName(): String = "ScreenCapture"
 
+    /** 本设备是否具备截屏能力：安卓 5.0+ 支持 MediaProjection，恒为 true */
+    @ReactMethod
+    fun isAvailable(promise: Promise) {
+        promise.resolve(Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP)
+    }
+
     /** 是否已经拿到投影授权（进程内） */
     @ReactMethod
     fun hasPermission(promise: Promise) {
