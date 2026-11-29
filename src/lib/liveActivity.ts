@@ -1,5 +1,11 @@
 import { NativeModules, Platform } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { MOOD_META, type PartnerSnapshot, type DisplaySettings } from './types';
+
+const BG_VERSION_KEY = 'tongxing.lockscreen.bgVersion';
+/** 最近一次快照缓存：选完背景图后用它立即重绘锁屏，不必等下一次定位刷新 */
+let lastSnap: PartnerSnapshot | null = null;
+let lastSettings: DisplaySettings | null = null;
 
 /**
  * iOS 灵动岛（Live Activity）桥接。
@@ -11,6 +17,8 @@ interface LiveActivityNative {
   isActive(): Promise<boolean>;
   startOrUpdate(payload: string): Promise<boolean>;
   end(): Promise<boolean>;
+  saveBackground?(base64: string): Promise<boolean>;
+  clearBackground?(): Promise<boolean>;
 }
 
 function getBridge(): LiveActivityNative | null {
@@ -30,8 +38,19 @@ export async function areActivitiesEnabled(): Promise<boolean> {
   try { return await b.areActivitiesEnabled(); } catch { return false; }
 }
 
+/** 读取锁屏背景图版本号（0 = 未设置自定义背景） */
+export async function getLockScreenBgVersion(): Promise<number> {
+  try {
+    const v = await AsyncStorage.getItem(BG_VERSION_KEY);
+    return v ? parseInt(v, 10) || 0 : 0;
+  } catch {
+    return 0;
+  }
+}
+
 /** 把伴侣快照组织成灵动岛要展示的文案 */
-function buildPayload(snap: PartnerSnapshot): Record<string, any> {
+async function buildPayload(snap: PartnerSnapshot): Promise<Record<string, any>> {
+  const bgVersion = await getLockScreenBgVersion();
   const mood = snap.mood && snap.mood !== 'none' ? snap.mood : null;
   const moodMeta = mood ? MOOD_META[mood] : null;
 
@@ -71,6 +90,7 @@ function buildPayload(snap: PartnerSnapshot): Record<string, any> {
     batteryText,
     timeText,
     isLive: snap.isLive,
+    bgVersion,
   };
 }
 
@@ -79,6 +99,9 @@ export async function syncLiveActivityFromSnapshot(
   snap: PartnerSnapshot,
   settings: DisplaySettings,
 ): Promise<void> {
+  // 缓存最近快照与设置，供「选完背景图立即重绘」使用
+  lastSnap = snap;
+  lastSettings = settings;
   const b = getBridge();
   if (!b) return;
   if (!settings.dynamicIsland) {
@@ -89,10 +112,26 @@ export async function syncLiveActivityFromSnapshot(
     return;
   }
   try {
-    const payload = buildPayload(snap);
+    const payload = await buildPayload(snap);
     await b.startOrUpdate(JSON.stringify(payload));
   } catch (e) {
     console.warn('[同行] 灵动岛更新失败:', e);
+  }
+}
+
+/**
+ * 背景图变更后立即重绘锁屏卡片：用缓存的最近快照重新 startOrUpdate，
+ * 新的 bgVersion 会触发 Widget 从共享容器重新读取背景图。
+ */
+export async function refreshLiveActivityBackground(): Promise<void> {
+  const b = getBridge();
+  if (!b || !lastSnap || !lastSettings) return;
+  if (!lastSettings.dynamicIsland) return;
+  try {
+    const payload = await buildPayload(lastSnap);
+    await b.startOrUpdate(JSON.stringify(payload));
+  } catch (e) {
+    console.warn('[同行] 锁屏背景刷新失败:', e);
   }
 }
 
@@ -141,4 +180,39 @@ export async function endLiveActivity(): Promise<void> {
   const b = getBridge();
   if (!b) return;
   try { await b.end(); } catch {}
+}
+
+/**
+ * 设置锁屏卡片自定义背景图。
+ * base64 为 JPEG 数据（不含 data: 前缀）。写入 App Group 后递增版本号并立即重绘。
+ */
+export async function setLockScreenBackground(base64: string): Promise<boolean> {
+  const b = getBridge();
+  if (!b?.saveBackground) return false;
+  try {
+    const ok = await b.saveBackground(base64);
+    if (!ok) return false;
+    const v = (await getLockScreenBgVersion()) + 1;
+    await AsyncStorage.setItem(BG_VERSION_KEY, String(v));
+    await refreshLiveActivityBackground();
+    return true;
+  } catch (e) {
+    console.warn('[同行] 保存锁屏背景失败:', e);
+    return false;
+  }
+}
+
+/** 清除自定义背景图，恢复系统默认深色卡片 */
+export async function clearLockScreenBackground(): Promise<boolean> {
+  const b = getBridge();
+  if (!b?.clearBackground) return false;
+  try {
+    await b.clearBackground();
+    await AsyncStorage.setItem(BG_VERSION_KEY, '0');
+    await refreshLiveActivityBackground();
+    return true;
+  } catch (e) {
+    console.warn('[同行] 清除锁屏背景失败:', e);
+    return false;
+  }
 }
