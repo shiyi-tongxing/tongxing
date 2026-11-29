@@ -13,6 +13,7 @@ interface CaptureNative {
   hasPermission(): Promise<boolean>;
   requestPermission(): Promise<boolean>;
   capture(maxWidth: number, quality: number): Promise<string>;
+  getLastCaptureError?(): Promise<string>;
   release?(): void;
   releaseSession?(): void;
 }
@@ -64,6 +65,17 @@ export async function captureScreen(maxWidth = 720, quality = 70): Promise<strin
   const b64 = await m.capture(maxWidth, quality);
   if (!b64 || typeof b64 !== 'string') throw new Error('截屏返回为空');
   return b64;
+}
+
+/** 读取最近一次授权/截屏失败的真实原因（安卓原生透传；iOS 返回空） */
+export async function getCaptureLastError(): Promise<string> {
+  const m = mod();
+  if (!m || typeof m.getLastCaptureError !== 'function') return '';
+  try {
+    return (await m.getLastCaptureError()) || '';
+  } catch {
+    return '';
+  }
 }
 
 /** 释放截屏会话（重新授权时用） */
