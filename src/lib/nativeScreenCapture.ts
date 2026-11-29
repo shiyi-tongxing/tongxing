@@ -19,6 +19,13 @@ interface CaptureNative {
   release?(): void;
   releaseSession?(): void;
   warmUp?(): Promise<boolean>;
+  syncConfig?(
+    url: string, anonKey: string, accessToken: string, refreshToken: string,
+    myUserId: string, partnerId: string, enabled: boolean, partnerName: string,
+  ): void;
+  setAutoEnabled?(enabled: boolean): void;
+  kickPolling?(): void;
+  getTokens?(): Promise<string>;
 }
 
 const AndroidMod = (NativeModules as any)?.ScreenCapture as CaptureNative | undefined;
@@ -109,6 +116,61 @@ export async function warmUpCapture(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** v53：把 Supabase 配置与会话凭证同步给原生常驻服务（仅安卓） */
+export function syncNativeConfig(cfg: {
+  url: string;
+  anonKey: string;
+  accessToken: string;
+  refreshToken: string;
+  myUserId: string;
+  partnerId: string;
+  enabled: boolean;
+  partnerName: string;
+}): void {
+  try {
+    const m = mod() as any;
+    if (m && typeof m.syncConfig === 'function') {
+      m.syncConfig(
+        cfg.url, cfg.anonKey, cfg.accessToken, cfg.refreshToken,
+        cfg.myUserId, cfg.partnerId, cfg.enabled, cfg.partnerName,
+      );
+    }
+  } catch {}
+}
+
+/** v53：同步「允许共享」开关给原生 */
+export function setNativeAutoEnabled(enabled: boolean): void {
+  try {
+    const m = mod() as any;
+    if (m && typeof m.setAutoEnabled === 'function') m.setAutoEnabled(enabled);
+  } catch {}
+}
+
+/** v53：从原生读取已被续期过的最新凭证（JSON 字符串），失败返回 null */
+export async function getNativeTokens(): Promise<{
+  accessToken: string; refreshToken: string; myUserId: string;
+} | null> {
+  try {
+    const m = mod() as any;
+    if (!m || typeof m.getTokens !== 'function') return null;
+    const raw = await m.getTokens();
+    if (!raw) return null;
+    const o = JSON.parse(raw);
+    if (!o.accessToken || !o.refreshToken) return null;
+    return { accessToken: o.accessToken, refreshToken: o.refreshToken, myUserId: o.myUserId || '' };
+  } catch {
+    return null;
+  }
+}
+
+/** v53：授权成功后主动踢一次原生轮询，让本次授权立即生效 */
+export function kickNativePolling(): void {
+  try {
+    const m = mod() as any;
+    if (m && typeof m.kickPolling === 'function') m.kickPolling();
+  } catch {}
 }
 
 /** 释放截屏会话（重新授权时用） */
