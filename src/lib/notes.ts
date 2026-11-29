@@ -1,9 +1,12 @@
 /**
- * 我想对你说（悄悄话纸条 + 心愿清单）——情侣云端共享。
- * 一方写，另一方实时可见。沿用「本地缓存 + 云端 RPC + Realtime 订阅」模式。
+ * 我想对你说（悄悄话纸条 + 心愿清单）——情侣云端共享（双方各自可见版）。
+ * 两人各有自己的纸条：我写的我能看到，TA 写的我能看到（各自独立，不互相覆盖）。
+ * 心愿每条带作者标记（我 / TA）。
+ * whisper 字段存 JSON：{ [userId]: '内容' }；wishes 每项带 author。
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { getCoupleNotes, saveCoupleNotes, subscribeCoupleExtras } from './supabase';
+import { getCoupleNotes, saveCoupleNotes, subscribeCoupleExtras, getMyUserId } from './supabase';
+import { getPartnerId, getPartnerMeta } from './session';
 
 const KEY = 'tongxing.notes.v1';
 
@@ -11,23 +14,47 @@ export interface Wish {
   id: string;
   text: string;
   done: boolean;
+  author: string;   // 作者 userId
 }
 
 export interface NotesData {
-  whisper: string;   // 悄悄话纸条
-  wishes: Wish[];    // 心愿清单
+  whispers: Record<string, string>;  // userId -> 纸条内容
+  wishes: Wish[];
 }
 
 function emptyData(): NotesData {
-  return { whisper: '', wishes: [] };
+  return { whispers: {}, wishes: [] };
 }
-
 function uid(): string {
   return 'w-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
 }
 
 function sanitize(x: unknown): NotesData {
   const o = (x && typeof x === 'object') ? x as Record<string, unknown> : {};
+  // whispers：兼容旧版单个 whisper 字符串
+  const whispers: Record<string, string> = {};
+  const wRaw = o.whispers;
+  if (wRaw && typeof wRaw === 'object' && !Array.isArray(wRaw)) {
+    for (const [k, v] of Object.entries(wRaw as Record<string, unknown>)) {
+      if (typeof v === 'string' && v) whispers[k] = v;
+    }
+  }
+  if (typeof o.whisper === 'string' && o.whisper) {
+    // 旧版单纸条：先尝试解析成 JSON map
+    try {
+      const parsed = JSON.parse(o.whisper);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        for (const [k, v] of Object.entries(parsed)) {
+          if (typeof v === 'string') whispers[k] = v;
+        }
+      } else {
+        whispers['__legacy__'] = o.whisper;
+      }
+    } catch {
+      whispers['__legacy__'] = o.whisper;
+    }
+  }
+
   const wishes: Wish[] = [];
   if (Array.isArray(o.wishes)) {
     for (const raw of o.wishes) {
@@ -39,13 +66,11 @@ function sanitize(x: unknown): NotesData {
         id: typeof r.id === 'string' && r.id ? r.id : uid(),
         text,
         done: r.done === true,
+        author: typeof r.author === 'string' ? r.author : (typeof r.owner === 'string' ? r.owner : '__legacy__'),
       });
     }
   }
-  return {
-    whisper: typeof o.whisper === 'string' ? o.whisper : '',
-    wishes,
-  };
+  return { whispers, wishes };
 }
 
 export async function loadNotes(): Promise<NotesData> {
@@ -60,27 +85,30 @@ export async function loadNotes(): Promise<NotesData> {
 export async function saveNotes(data: NotesData): Promise<void> {
   const clean = sanitize(data);
   await AsyncStorage.setItem(KEY, JSON.stringify(clean));
-  void saveCoupleNotes(clean.whisper, clean.wishes as unknown[]);
+  const whisperJson = JSON.stringify(clean.whispers);
+  void saveCoupleNotes(whisperJson, clean.wishes as unknown[]);
 }
 
-export async function setWhisper(data: NotesData, whisper: string): Promise<NotesData> {
-  const next = { ...data, whisper };
+/** 写我的纸条（只改自己的 key，不动对方的） */
+export async function setMyWhisper(data: NotesData, text: string): Promise<NotesData> {
+  const myId = await getMyUserId();
+  const key = myId || '__me__';
+  const next = { ...data, whispers: { ...data.whispers, [key]: text } };
   await saveNotes(next);
   return next;
 }
 
+/** 添加心愿（作者=我） */
 export async function addWish(data: NotesData, text: string): Promise<NotesData> {
   if (!text.trim()) return data;
-  const next = { ...data, wishes: [...data.wishes, { id: uid(), text: text.trim(), done: false }] };
+  const myId = await getMyUserId();
+  const next = { ...data, wishes: [...data.wishes, { id: uid(), text: text.trim(), done: false, author: myId || '__me__' }] };
   await saveNotes(next);
   return next;
 }
 
 export async function toggleWish(data: NotesData, id: string): Promise<NotesData> {
-  const next = {
-    ...data,
-    wishes: data.wishes.map((w) => (w.id === id ? { ...w, done: !w.done } : w)),
-  };
+  const next = { ...data, wishes: data.wishes.map((w) => (w.id === id ? { ...w, done: !w.done } : w)) };
   await saveNotes(next);
   return next;
 }
@@ -91,12 +119,18 @@ export async function removeWish(data: NotesData, id: string): Promise<NotesData
   return next;
 }
 
+/** 云端的 whisper 是 JSON 字符串，转成 map */
 export async function syncNotesFromCloud(): Promise<NotesData | null> {
   const remote = await getCoupleNotes();
   if (!remote) return null;
-  const clean = sanitize(remote);
-  await AsyncStorage.setItem(KEY, JSON.stringify(clean));
-  return clean;
+  const merged = sanitize({
+    whispers: typeof remote.whisper === 'string'
+      ? (() => { try { const p = JSON.parse(remote.whisper); return p && typeof p === 'object' ? p : {}; } catch { return {}; } })()
+      : {},
+    wishes: remote.wishes,
+  });
+  await AsyncStorage.setItem(KEY, JSON.stringify(merged));
+  return merged;
 }
 
 export function subscribeNotes(onChange: (data: NotesData) => void): () => void {
@@ -104,4 +138,24 @@ export function subscribeNotes(onChange: (data: NotesData) => void): () => void 
     if (table !== 'notes') return;
     void syncNotesFromCloud().then((d) => { if (d) onChange(d); }).catch(() => {});
   });
+}
+
+/** 身份辅助：谁写的 */
+export async function getIdentity(): Promise<{ myId: string; partnerId: string; partnerName: string }> {
+  const [myId, partnerId, meta] = await Promise.all([
+    getMyUserId(), getPartnerId(), getPartnerMeta().catch(() => ({ name: 'TA', emoji: '💕' })),
+  ]);
+  return {
+    myId: myId || '__me__',
+    partnerId: partnerId || '__partner__',
+    partnerName: meta?.name || 'TA',
+  };
+}
+
+/** 从 whispers 里取出我的和对方的纸条（兼容 __legacy__：显示在对方） */
+export function splitWhispers(data: NotesData, myId: string, partnerId: string): { mine: string; theirs: string } {
+  const mine = data.whispers[myId] || '';
+  let theirs = data.whispers[partnerId] || '';
+  if (!theirs && data.whispers['__legacy__']) theirs = data.whispers['__legacy__'];
+  return { mine, theirs };
 }
