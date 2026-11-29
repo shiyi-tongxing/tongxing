@@ -15,30 +15,17 @@ struct TongxingIslandLiveActivity: Widget {
     private let pink = Color(red: 1.0, green: 0.36, blue: 0.54)   // #FF5C8A
     private let dark = Color(red: 0.12, green: 0.10, blue: 0.13)
 
-    /// 从 ContentState 读取用户自定义的锁屏背景图。
-    /// 免费 Apple ID 侧载时 App Group 不生效，改由主 App 把压缩后的图片
-    /// 随 Live Activity 的 ContentState.bgBase64 直接传过来（系统通道）。
-    private static func decodeBackground(_ base64: String) -> UIImage? {
-        guard !base64.isEmpty,
-              let data = Data(base64Encoded: base64, options: .ignoreUnknownCharacters) else { return nil }
-        return UIImage(data: data)
-    }
-
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: IslandAttributes.self) { context in
             // MARK: 锁屏 / 通知横幅视图
-            // 自定义背景图：从 ContentState.bgBase64 解码（主 App 随实时活动直接传来）。
-            // bgVersion 变更会触发 Widget 重绘，从而拿到新图。
+            // 透明模式：苹果不允许 Live Activity 渲染用户自定义图片（会被系统压成黑/灰底），
+            // 因此改为让卡片底色透明、直接透出锁屏壁纸。仅叠一层极淡渐变保证白色文字可读。
+            // bgVersion>0 表示用户开启了透明模式；activityBackgroundTint(.clear) 负责透出壁纸。
             ZStack(alignment: .leading) {
-                // 自定义背景图 + 渐变遮罩（保证白色文字可读）。bgVersion>0 表示用户已设置背景图。
-                if context.state.bgVersion > 0, let bg = Self.decodeBackground(context.state.bgBase64) {
-                    Image(uiImage: bg)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .clipped()
+                if context.state.bgVersion > 0 {
+                    // 极淡遮罩：顶部几乎全透、底部略暗，既透出壁纸又保证文字可读
                     LinearGradient(
-                        gradient: Gradient(colors: [Color.black.opacity(0.10), Color.black.opacity(0.68)]),
+                        gradient: Gradient(colors: [Color.black.opacity(0.04), Color.black.opacity(0.32)]),
                         startPoint: .top, endPoint: .bottom
                     )
                 }
@@ -105,7 +92,7 @@ struct TongxingIslandLiveActivity: Widget {
                 }
                 .padding(14)
             }
-            // 用户设了背景图时让系统底色透明，否则用原来的深色底
+            // 透明模式：系统底色透明，直接透出锁屏壁纸；关闭时用原来的深色底
             .activityBackgroundTint(context.state.bgVersion > 0 ? Color.clear : dark.opacity(0.92))
             .activitySystemActionForegroundColor(.white)
             .widgetURL(URL(string: "couplelocation://"))
