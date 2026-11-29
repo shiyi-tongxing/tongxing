@@ -7,6 +7,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { usePartner } from '@/hooks/usePartner';
 import { theme } from '@/theme';
+import ZoomableImageView from '@/components/ZoomableImageView';
 import {
   initScreenShare,
   isScreenShareEnabled,
@@ -37,6 +38,7 @@ export default function ScreenSharePage() {
   const [waiting, setWaiting] = useState(false);
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [imageTime, setImageTime] = useState<string | null>(null);
+  const [viewerVisible, setViewerVisible] = useState(false);
   const [status, setStatus] = useState<string>('');
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   // 安卓截屏授权状态：系统 MediaProjection 授权是进程内缓存的，进程被回收后需重新授权
@@ -66,7 +68,7 @@ export default function ScreenSharePage() {
       const granted = ok ? await hasCapturePermission() : false;
       setCapGranted(granted);
       if (granted) {
-        Alert.alert('授权成功', '截屏已授权，之后对方请求时会自动截一张发过去。');
+        Alert.alert('授权成功', '截屏已授权，之后对方请求时会自动截一张发过去，无需再授权（手机重启后需重新授权一次，这是安卓系统限制）。');
       } else {
         const real = await getCaptureLastError();
         Alert.alert(
@@ -256,7 +258,7 @@ export default function ScreenSharePage() {
     Alert.alert(
       next ? '已开启自动截屏' : '已关闭自动截屏',
       next
-        ? `${partnerName} 请求看屏幕时，将自动截一张发过去（首次需系统授权）`
+        ? `${partnerName} 请求看屏幕时，将自动截一张发过去（授权一次即可长期免授权，手机重启后需再授权一次）`
         : '对方将无法再请求你的屏幕',
     );
   };
@@ -309,7 +311,13 @@ export default function ScreenSharePage() {
             {!!imageTime && <Text style={styles.imageTime}>{imageTime}</Text>}
           </View>
           {imageUrl ? (
-            <Image source={{ uri: imageUrl }} style={styles.image} resizeMode="contain" />
+            <TouchableOpacity activeOpacity={0.85} onPress={() => setViewerVisible(true)}>
+              <Image source={{ uri: imageUrl }} style={styles.image} resizeMode="contain" />
+              <View style={styles.zoomHint}>
+                <Ionicons name="expand-outline" size={13} color="#fff" />
+                <Text style={styles.zoomHintText}>点击查看大图（可双指放大）</Text>
+              </View>
+            </TouchableOpacity>
           ) : (
             <View style={styles.imageEmpty}>
               <Ionicons name="image-outline" size={44} color={theme.colors.border} />
@@ -370,10 +378,12 @@ export default function ScreenSharePage() {
         <View style={styles.noteCard}>
           <Ionicons name="information-circle-outline" size={16} color={theme.colors.textSub} />
           <Text style={styles.noteText}>
-            隐私说明：截屏需对方手机在场并开启共享；安卓首次需授权一次，iPhone 只能截本 App 画面。请勿用于未经对方同意的用途。
+            隐私说明：截屏需对方手机在场并开启共享；安卓授权一次即可长期免授权（手机重启后需再授权一次，属系统限制），iPhone 只能截本 App 画面。请勿用于未经对方同意的用途。
           </Text>
         </View>
       </ScrollView>
+
+      <ZoomableImageView visible={viewerVisible} uri={imageUrl} onClose={() => setViewerVisible(false)} />
     </SafeAreaView>
   );
 }
@@ -400,6 +410,8 @@ const styles = StyleSheet.create({
   imageCardTitle: { fontSize: theme.font.md, fontWeight: '700', color: theme.colors.text },
   imageTime: { marginLeft: 'auto', fontSize: theme.font.xs, color: theme.colors.textSub },
   image: { width: '100%', height: 320, borderRadius: 12, backgroundColor: '#1a1a1a' },
+  zoomHint: { position: 'absolute', right: 12, bottom: 12, flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(0,0,0,0.6)', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12 },
+  zoomHintText: { color: '#fff', fontSize: 11 },
   imageEmpty: { height: 200, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.colors.bg, borderRadius: 12 },
   imageEmptyText: { color: theme.colors.textSub, fontSize: theme.font.sm, marginTop: 10 },
   authCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: theme.colors.card, margin: 16, marginTop: 6, borderRadius: theme.radius.md, padding: 14, gap: 10 },
