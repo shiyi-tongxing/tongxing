@@ -227,17 +227,6 @@ export default function HomeScreen() {
               <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
             </TouchableOpacity>
 
-            <TouchableOpacity style={styles.momentsCard} onPress={() => router.push('/appUsage')}>
-              <View style={styles.momentsIcon}>
-                <Ionicons name="apps-outline" size={22} color={theme.colors.blue} />
-              </View>
-              <View style={styles.momentsText}>
-                <Text style={styles.momentsTitle}>TA 的常用 APP</Text>
-                <Text style={styles.momentsSub}>看看 TA 最近常用哪些应用、用了多久</Text>
-              </View>
-              <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
-            </TouchableOpacity>
-
             <TouchableOpacity style={styles.momentsCard} onPress={() => router.push('/screenShare')}>
               <View style={styles.momentsIcon}>
                 <Ionicons name="camera-outline" size={22} color={theme.colors.orange} />
