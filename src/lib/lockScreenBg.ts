@@ -8,6 +8,12 @@ import {
   isLiveActivityAvailable,
 } from './liveActivity';
 
+/** 最近一次设置背景图失败的真实原因，供 UI 精确展示（避免笼统的「设置失败」） */
+let lastError = '';
+export function getLastLockScreenBgError(): string {
+  return lastError;
+}
+
 /**
  * 从图片 uri 读取 base64。
  * 关键：expo-image-picker 在 iOS 上 allowsEditing:true 时，返回的 asset.base64
@@ -35,10 +41,19 @@ async function readBase64(uri: string): Promise<string | null> {
 
 /** 选图并设置锁屏卡片背景图；返回是否成功。取消返回 null。 */
 export async function pickLockScreenBackground(): Promise<boolean | null> {
-  if (Platform.OS !== 'ios' || !isLiveActivityAvailable()) return false;
+  lastError = '';
+  if (Platform.OS !== 'ios') {
+    lastError = '仅 iOS 支持锁屏背景图';
+    return false;
+  }
+  if (!isLiveActivityAvailable()) {
+    lastError = '灵动岛原生模块不可用，请确认已升级到最新版并重新侧载安装';
+    return false;
+  }
 
   const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
   if (!perm.granted) {
+    lastError = '未获得相册访问权限，请在系统设置里允许「同行」访问相册';
     return false;
   }
 
@@ -52,11 +67,22 @@ export async function pickLockScreenBackground(): Promise<boolean | null> {
 
   if (result.canceled) return null;
   const asset = result.assets?.[0];
-  if (!asset?.uri) return false;
+  if (!asset?.uri) {
+    lastError = '无法读取所选照片';
+    return false;
+  }
   // 优先用 asset.base64，为空则从 uri 读（修复 iOS 编辑后 base64 丢失）
   const base64 = asset.base64 || (await readBase64(asset.uri));
-  if (!base64) return false;
-  return setLockScreenBackground(base64);
+  if (!base64) {
+    lastError = '照片数据读取失败，请换一张照片重试';
+    return false;
+  }
+  try {
+    return await setLockScreenBackground(base64);
+  } catch (e) {
+    lastError = e instanceof Error ? e.message : String(e);
+    return false;
+  }
 }
 
 /** 清除背景图，恢复默认深色卡片 */
