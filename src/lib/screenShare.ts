@@ -34,6 +34,8 @@ import {
   getMyPendingScreenRequests,
   getScreenShareRequestStatus,
   getScreenSharesSince,
+  getScreenSharesByRequest,
+  diagnoseScreenShare,
   type ScreenShareRow,
   type ScreenShareRequest,
 } from './supabase';
@@ -41,6 +43,20 @@ import {
 const AUTO_KEY = 'tongxing.screenCapture.autoAccept';  // 授权一次免确认开关
 const MAX_WIDTH = 720;
 const QUALITY = 70;
+// 原生截屏/授权卡住时，最多等多久就回执失败（避免请求方干等到超时）
+const PERMISSION_TIMEOUT_MS = 20_000;
+const CAPTURE_TIMEOUT_MS = 15_000;
+
+/** 给 Promise 加超时：超时 reject，避免原生层静默挂起导致请求永不回执 */
+function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(label + '超时')), ms);
+    p.then(
+      (v) => { clearTimeout(timer); resolve(v); },
+      (e) => { clearTimeout(timer); reject(e); },
+    );
+  });
+}
 
 /** 是否允许对方请求截屏（本机总开关） */
 export async function isScreenShareEnabled(): Promise<boolean> {
@@ -83,13 +99,14 @@ export async function captureAndSend(req: ScreenShareRequest): Promise<{ ok: boo
     const enabled = await isScreenShareEnabled();
     if (!enabled) return fail('对方未开启截屏共享');
 
-    let granted = await hasCapturePermission();
+    let granted = await withTimeout(hasCapturePermission(), 8000, '检查截屏权限');
     if (!granted) {
-      granted = await requestCapturePermission();
+      // 首次截屏会弹系统授权框，用户若没点确认会永久挂起 → 加超时兜底
+      granted = await withTimeout(requestCapturePermission(), PERMISSION_TIMEOUT_MS, '截屏授权');
     }
-    if (!granted) return fail('截屏授权被拒绝');
+    if (!granted) return fail('截屏授权被拒绝或未确认，请在弹窗点「立即开始」');
 
-    const base64 = await captureScreen(MAX_WIDTH, QUALITY);
+    const base64 = await withTimeout(captureScreen(MAX_WIDTH, QUALITY), CAPTURE_TIMEOUT_MS, '截屏');
     if (!base64) return fail('截屏失败，未获取到画面');
     const path = await uploadScreenShot(base64);
     await sendScreenShot(req.requester_id, path, req.id);
@@ -117,9 +134,19 @@ export function fetchRequestStatus(
   return getScreenShareRequestStatus(id);
 }
 
-/** 请求方轮询新截图 */
+/** 请求方轮询新截图（兼容旧路径，依赖时钟，不推荐） */
 export function fetchNewScreenShares(sinceIso: string): Promise<ScreenShareRow[]> {
   return getScreenSharesSince(sinceIso);
+}
+
+/** 请求方按 request_id 精确查图（推荐：不依赖客户端时钟） */
+export function fetchScreenSharesByRequest(requestId: string): Promise<ScreenShareRow[]> {
+  return getScreenSharesByRequest(requestId);
+}
+
+/** 诊断：请求状态 + 对应截图数量 */
+export function diagnoseShare(requestId: string) {
+  return diagnoseScreenShare(requestId);
 }
 
 /** 拿最新一张对方发来的截屏的可显示 URL */
