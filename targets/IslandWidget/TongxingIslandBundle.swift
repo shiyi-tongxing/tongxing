@@ -14,10 +14,35 @@ struct TongxingIslandLiveActivity: Widget {
     private let pink = Color(red: 1.0, green: 0.36, blue: 0.54)   // #FF5C8A
     private let dark = Color(red: 0.12, green: 0.10, blue: 0.13)
 
+    /// 从 App Group 共享容器读取用户自定义的锁屏背景图
+    private static func loadBackgroundImage() -> UIImage? {
+        guard let container = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: "group.com.yourname.couplelocation"
+        ) else { return nil }
+        let file = container.appendingPathComponent("lockscreen_bg.jpg")
+        guard let data = try? Data(contentsOf: file) else { return nil }
+        return UIImage(data: data)
+    }
+
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: IslandAttributes.self) { context in
             // MARK: 锁屏 / 通知横幅视图
-            VStack(alignment: .leading, spacing: 10) {
+            // 自定义背景图：从 App Group 共享容器读取 lockscreen_bg.jpg。
+            // bgVersion 变更会触发 Widget 重绘，从而读到新图。
+            ZStack(alignment: .leading) {
+                // 自定义背景图 + 渐变遮罩（保证白色文字可读）。bgVersion>0 表示用户已设置背景图。
+                if context.state.bgVersion > 0, let bg = Self.loadBackgroundImage() {
+                    Image(uiImage: bg)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .clipped()
+                    LinearGradient(
+                        gradient: Gradient(colors: [Color.black.opacity(0.10), Color.black.opacity(0.68)]),
+                        startPoint: .top, endPoint: .bottom
+                    )
+                }
+                VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
                     Text(context.state.partnerEmoji)
                         .font(.system(size: 30))
@@ -77,9 +102,11 @@ struct TongxingIslandLiveActivity: Widget {
                             .foregroundColor(.white.opacity(0.6))
                     }
                 }
+                }
+                .padding(14)
             }
-            .padding(14)
-            .activityBackgroundTint(dark.opacity(0.92))
+            // 用户设了背景图时让系统底色透明，否则用原来的深色底
+            .activityBackgroundTint(context.state.bgVersion > 0 ? Color.clear : dark.opacity(0.92))
             .activitySystemActionForegroundColor(.white)
             .widgetURL(URL(string: "couplelocation://"))
         } dynamicIsland: { context in
