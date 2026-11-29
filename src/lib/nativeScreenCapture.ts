@@ -18,6 +18,7 @@ interface CaptureNative {
   clearCrashLog?(): void;
   release?(): void;
   releaseSession?(): void;
+  warmUp?(): Promise<boolean>;
 }
 
 const AndroidMod = (NativeModules as any)?.ScreenCapture as CaptureNative | undefined;
@@ -97,6 +98,17 @@ export function clearCrashLog(): void {
     const m = mod() as any;
     if (m && typeof m.clearCrashLog === 'function') m.clearCrashLog();
   } catch {}
+}
+
+/** 预热常驻截屏服务与投影（App 冷启动 / 进入截屏页时调用，进程存活期间免授权） */
+export async function warmUpCapture(): Promise<boolean> {
+  const m = mod() as any;
+  if (!m || typeof m.warmUp !== 'function') return false;
+  try {
+    return !!(await m.warmUp());
+  } catch {
+    return false;
+  }
 }
 
 /** 释放截屏会话（重新授权时用） */
