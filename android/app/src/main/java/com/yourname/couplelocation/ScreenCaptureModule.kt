@@ -16,6 +16,7 @@ import android.util.Base64
 import android.util.DisplayMetrics
 import android.view.Display
 import android.view.WindowManager
+import androidx.core.content.ContextCompat
 import com.facebook.react.bridge.ActivityEventListener
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -138,12 +139,20 @@ class ScreenCaptureModule(private val reactContext: ReactApplicationContext) :
      */
     @ReactMethod
     fun capture(maxWidth: Double, quality: Double, promise: Promise) {
+        // Android 14+ 强制要求：getMediaProjection() 之前必须有一个 mediaProjection 类型的
+        // 前台服务正在运行，否则抛 SecurityException。先启动并等待前台服务就绪。
+        if (!startCaptureForegroundService()) {
+            Companion.lastError = Companion.lastError.ifEmpty { "FGS_FAIL: 截屏服务启动失败" }
+            promise.reject("NO_PERMISSION", Companion.lastError)
+            return
+        }
         // 延迟创建投影：授权时只保存了 resultCode/resultData，这里才真正创建
         var projection = mediaProjection
         if (projection == null) {
             val data = Companion.resultData
             if (data == null) {
                 Companion.lastError = "NO_PERMISSION: 尚未获得系统截屏授权，请点「去授权」"
+                stopCaptureForegroundService()
                 promise.reject("NO_PERMISSION", Companion.lastError)
                 return
             }
@@ -154,6 +163,7 @@ class ScreenCaptureModule(private val reactContext: ReactApplicationContext) :
                 Companion.lastError = ""
             } catch (e: Exception) {
                 Companion.lastError = "PROJECTION_FAIL: " + (e.message ?: "投影授权已失效，请点「去授权」重新授权")
+                stopCaptureForegroundService()
                 promise.reject("NO_PERMISSION", Companion.lastError)
                 return
             }
@@ -244,8 +254,34 @@ class ScreenCaptureModule(private val reactContext: ReactApplicationContext) :
         }
     }
 
+    /** 启动 mediaProjection 前台服务并等待其进入前台（Android 14+ getMediaProjection 前置条件） */
+    private fun startCaptureForegroundService(): Boolean {
+        return try {
+            if (ScreenCaptureService.isRunning) return true
+            val intent = Intent(reactContext, ScreenCaptureService::class.java)
+            ContextCompat.startForegroundService(reactContext, intent)
+            // 等待服务 startForeground 完成，最多 2 秒（每 20ms 轮询一次）
+            val deadline = System.currentTimeMillis() + 2000
+            while (!ScreenCaptureService.isRunning && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20)
+            }
+            ScreenCaptureService.isRunning
+        } catch (e: Exception) {
+            Companion.lastError = "FGS_FAIL: " + (e.message ?: "截屏前台服务启动失败")
+            false
+        }
+    }
+
+    /** 停止截屏前台服务（截屏结束后调用，避免通知常驻） */
+    private fun stopCaptureForegroundService() {
+        try {
+            reactContext.stopService(Intent(reactContext, ScreenCaptureService::class.java))
+        } catch (_: Exception) {}
+    }
+
     private fun releaseQuietly(vd: VirtualDisplay?, reader: ImageReader?) {
         try { vd?.release() } catch (_: Exception) {}
         try { reader?.close() } catch (_: Exception) {}
+        stopCaptureForegroundService()
     }
 }
