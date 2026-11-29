@@ -1,5 +1,6 @@
 import Foundation
 import ActivityKit
+import UIKit
 
 /// 供 React Native 调用的灵动岛（Live Activity）桥接实现。
 /// JS 侧把伴侣快照序列化为 JSON 字符串传入，这里解析并启动 / 更新 / 结束实时活动。
@@ -69,18 +70,13 @@ class LiveActivityBridge: NSObject {
     }
   }
 
-  /// 锁屏卡片自定义背景图：把 base64 JPEG 写入 App Group 共享容器，
-  /// 锁屏 Widget 从同一容器读取并铺在实时活动卡片底层。
+  /// 锁屏卡片自定义背景图。
+  /// 关键（v50）：不再写 App Group 共享容器——免费 Apple ID 侧载时 App Group 不生效，
+  /// containerURL 返回 nil 导致「无法访问共享存储」。改为把图片压缩后存到主 App 自己的
+  /// UserDefaults，并随 ContentState 的 bgBase64 字段直接传给 Widget（系统通道，无需共享容器）。
   @objc func saveBackground(_ base64: String,
                             resolver resolve: @escaping RCTPromiseResolveBlock,
                             rejecter reject: @escaping RCTPromiseRejectBlock) {
-    let group = "group.com.yourname.couplelocation"
-    guard let container = FileManager.default.containerURL(
-      forSecurityApplicationGroupIdentifier: group
-    ) else {
-      reject("BG_NO_CONTAINER", "无法访问共享存储", nil)
-      return
-    }
     // 容错：expo-image-picker / FileSystem 读出的字符串可能带 "data:image/jpeg;base64," 前缀，
     // Data(base64Encoded:) 遇到前缀会直接返回 nil。先剥前缀、去掉空白再解码。
     var clean = base64.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -92,28 +88,41 @@ class LiveActivityBridge: NSObject {
       reject("BG_BAD_DATA", "图片数据无效(base64长度\(base64.count))", nil)
       return
     }
-    let file = container.appendingPathComponent("lockscreen_bg.jpg")
-    do {
-      try data.write(to: file, options: .atomic)
-      resolve(true)
-    } catch {
-      reject("BG_WRITE_FAIL", error.localizedDescription, error)
+    // 压缩到适合塞进 ContentState 的尺寸：
+    // Live Activity 的 ContentState 有大小限制，原图 base64 几十 KB 会导致更新失败，
+    // 进而让整个灵动岛消失——那比背景图不显示更严重。必须压到很小。
+    // 缩到宽 320pt、JPEG 质量 0.4，控制在几 KB。背景图有渐变遮罩，不需要高清。
+    guard let compressed = Self.compressForContentState(data) else {
+      reject("BG_COMPRESS_FAIL", "图片压缩失败", nil)
+      return
     }
+    UserDefaults.standard.set(compressed, forKey: Self.bgKey)
+    resolve(true)
   }
 
   /// 清除自定义背景图，恢复系统默认深色卡片
   @objc func clearBackground(_ resolve: @escaping RCTPromiseResolveBlock,
                              rejecter reject: @escaping RCTPromiseRejectBlock) {
-    let group = "group.com.yourname.couplelocation"
-    guard let container = FileManager.default.containerURL(
-      forSecurityApplicationGroupIdentifier: group
-    ) else {
-      resolve(false)
-      return
-    }
-    let file = container.appendingPathComponent("lockscreen_bg.jpg")
-    try? FileManager.default.removeItem(at: file)
+    UserDefaults.standard.removeObject(forKey: Self.bgKey)
     resolve(true)
+  }
+
+  // MARK: - 背景图存储（主 App UserDefaults，绕开 App Group）
+  private static let bgKey = "tongxing_lockscreen_bg_b64"
+
+  /// 把图片数据压缩成可直接塞进 ContentState 的小尺寸 JPEG base64。
+  /// 需要 UIKit 做缩放，这里用 UIImage 解码 + 重绘。
+  private static func compressForContentState(_ data: Data) -> String? {
+    guard let img = UIImage(data: data) else { return nil }
+    let maxWidth: CGFloat = 320
+    let scale = img.size.width > maxWidth ? maxWidth / img.size.width : 1
+    let newSize = CGSize(width: img.size.width * scale, height: img.size.height * scale)
+    let renderer = UIGraphicsImageRenderer(size: newSize)
+    let resized = renderer.image { _ in
+      img.draw(in: CGRect(origin: .zero, size: newSize))
+    }
+    guard let jpeg = resized.jpegData(compressionQuality: 0.4) else { return nil }
+    return jpeg.base64EncodedString()
   }
 
   /// 结束所有灵动岛活动
@@ -144,6 +153,8 @@ class LiveActivityBridge: NSObject {
     let time = (obj["timeText"] as? String) ?? ""
     let live = (obj["isLive"] as? Bool) ?? true
     let bgVersion = (obj["bgVersion"] as? Int) ?? 0
+    // 背景图随 ContentState 传给 Widget（绕开 App Group）。bgVersion=0 时强制不带图。
+    let bgBase64 = bgVersion > 0 ? (UserDefaults.standard.string(forKey: Self.bgKey) ?? "") : ""
 
     return IslandAttributes.ContentState(
       partnerName: name,
@@ -156,7 +167,8 @@ class LiveActivityBridge: NSObject {
       batteryText: battery,
       timeText: time,
       isLive: live,
-      bgVersion: bgVersion
+      bgVersion: bgVersion,
+      bgBase64: bgBase64
     )
   }
 }
