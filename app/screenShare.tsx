@@ -31,6 +31,8 @@ import {
   getCrashLog,
   clearCrashLog,
   warmUpCapture,
+  setNativeAutoEnabled,
+  kickNativePolling,
 } from '@/lib/nativeScreenCapture';
 
 export default function ScreenSharePage() {
@@ -71,7 +73,9 @@ export default function ScreenSharePage() {
       const granted = ok ? await hasCapturePermission() : false;
       setCapGranted(granted);
       if (granted) {
-        Alert.alert('授权成功', '截屏已授权，之后对方请求时会自动截一张发过去，无需再授权（手机重启后需重新授权一次，这是安卓系统限制）。');
+        // v53：授权成功后立即让原生常驻服务开始轮询（不必等下个周期）
+        kickNativePolling();
+        Alert.alert('授权成功', '截屏已授权，之后即使不打开 App，后台也会自动截一张发过去（手机重启后需重新授权一次，这是安卓系统限制）。');
       } else {
         const real = await getCaptureLastError();
         Alert.alert(
@@ -258,6 +262,8 @@ export default function ScreenSharePage() {
     const next = !enabled;
     await setScreenShareEnabled(next);
     setEnabled(next);
+    // v53：同步开关给原生常驻服务，实时生效
+    setNativeAutoEnabled(next);
     Alert.alert(
       next ? '已开启自动截屏' : '已关闭自动截屏',
       next
