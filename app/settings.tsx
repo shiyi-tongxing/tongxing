@@ -180,6 +180,15 @@ export default function SettingsScreen() {
           <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
         </TouchableOpacity>
 
+        <TouchableOpacity style={styles.rowButton} onPress={() => router.push('/screenShare')}>
+          <Ionicons name="camera-outline" size={20} color={theme.colors.orange} />
+          <View style={styles.rowButtonText}>
+            <Text style={styles.rowButtonTitle}>实时截屏</Text>
+            <Text style={styles.rowButtonSub}>请求对方屏幕截图 · 安卓整屏 / iPhone 本 App 界面</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
+        </TouchableOpacity>
+
         <Text style={styles.section}>账号</Text>
         <TouchableOpacity style={styles.rowButton} onPress={() => router.push('/account')}>
           <Ionicons name="person-circle-outline" size={20} color={theme.colors.primary} />
