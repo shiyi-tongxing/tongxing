@@ -44,6 +44,8 @@ class MainApplication : Application(), ReactApplication {
 
   override fun onCreate() {
     super.onCreate()
+    // 全局崩溃日志：截屏等流程若发生未捕获异常，堆栈写入 filesDir/crash.log，便于定位闪退
+    CrashHandler.install(this)
     DefaultNewArchitectureEntryPoint.releaseLevel = try {
       ReleaseLevel.valueOf(BuildConfig.REACT_NATIVE_RELEASE_LEVEL.uppercase())
     } catch (e: IllegalArgumentException) {
