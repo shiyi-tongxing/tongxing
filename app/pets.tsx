@@ -6,10 +6,13 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { theme } from '@/theme';
+import PetBuddy from '@/components/PetBuddy';
 import {
-  loadPets, adoptPet, releasePet, renamePet, setOutfit, actOnPet, syncPetsFromCloud, subscribePets,
-  petEmoji, petLabel, petRarity, speciesCost, petMood, expNeeded,
-  SPECIES, RARITY_META, type Pet, type PetsStore, type Action,
+  loadPets, adoptPet, releasePet, renamePet, buyDecor, equipDecor, unequipDecor,
+  actOnPet, syncPetsFromCloud, subscribePets,
+  petLabel, petRarity, speciesCost, petMood, expNeeded,
+  DECORS, DECOR_SLOTS, RARITY_META, SPECIES, decorById,
+  type Pet, type PetsStore, type Action, type Decor, type DecorSlot,
 } from '@/lib/pets';
 
 const BARS = [
@@ -19,17 +22,24 @@ const BARS = [
   { key: 'energy', label: '精力', emoji: '⚡', color: '#3CB37A' },
 ] as const;
 
-const OUTFITS = ['', '🎩', '👑', '🧣', '🕶️', '🎀', '🎒', '👒', '🦌', '🐝'];
+const ACTION_BTNS: { key: Action; emoji: string; label: string }[] = [
+  { key: 'feed', emoji: '🍖', label: '喂食' },
+  { key: 'play', emoji: '🎾', label: '玩耍' },
+  { key: 'bath', emoji: '🛁', label: '洗澡' },
+  { key: 'sleep', emoji: '😴', label: '睡觉' },
+];
 
 export default function PetsScreen() {
-  const [store, setStore] = useState<PetsStore>({ pets: [], wallet: 60 });
+  const [store, setStore] = useState<PetsStore>({ pets: [], wallet: 60, owned: [] });
   const [showAdd, setShowAdd] = useState(false);
+  const [showShop, setShowShop] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
   const [species, setSpecies] = useState('dog');
   const [renaming, setRenaming] = useState<Pet | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [detail, setDetail] = useState<Pet | null>(null);
-  const [outfitFor, setOutfitFor] = useState<Pet | null>(null);
+  const [dressPet, setDressPet] = useState<Pet | null>(null);
+  const [shopSlot, setShopSlot] = useState<DecorSlot | 'all'>('all');
 
   useEffect(() => {
     let alive = true;
@@ -39,6 +49,18 @@ export default function PetsScreen() {
     const unsub = subscribePets(apply);
     return () => { alive = false; try { unsub(); } catch {} };
   }, []);
+
+  // 云端同步后同步刷新弹窗里的宠物对象，避免显示旧数据
+  useEffect(() => {
+    if (detail) {
+      const fresh = store.pets.find((p) => p.id === detail.id);
+      if (fresh) setDetail(fresh);
+    }
+    if (dressPet) {
+      const fresh = store.pets.find((p) => p.id === dressPet.id);
+      if (fresh) setDressPet(fresh);
+    }
+  }, [store]);
 
   const handleAdopt = async () => {
     const res = await adoptPet(nameDraft || petLabel(species), species);
@@ -72,6 +94,23 @@ export default function PetsScreen() {
     ]);
   };
 
+  const handleBuy = async (d: Decor) => {
+    const res = await buyDecor(d.id);
+    setStore(res.store);
+    Alert.alert(res.ok ? '购买成功' : '买不了', res.msg);
+  };
+
+  const handleEquip = async (pet: Pet, d: Decor) => {
+    const res = await equipDecor(pet.id, d.id);
+    setStore(res.store);
+    if (res.ok) setDressPet(res.store.pets.find((p) => p.id === pet.id) ?? null);
+  };
+
+  const handleUnequip = async (pet: Pet, slot: DecorSlot) => {
+    setStore(await unequipDecor(pet.id, slot));
+    setDressPet(await loadPets().then((s) => s.pets.find((p) => p.id === pet.id) ?? null));
+  };
+
   const renderPet = (pet: Pet) => {
     if (!pet || typeof pet !== 'object') return null;
     const rarity = RARITY_META[petRarity(pet.species)] ?? RARITY_META.common;
@@ -80,9 +119,8 @@ export default function PetsScreen() {
     return (
       <View key={pet.id} style={styles.petCard}>
         <TouchableOpacity style={styles.petTop} onPress={() => setDetail(pet)} activeOpacity={0.75}>
-          <View style={[styles.petAvatar, { borderColor: rarity.color }]}>
-            <Text style={styles.petEmoji}>{petEmoji(pet.species)}</Text>
-            {pet.outfit ? <Text style={styles.petOutfit}>{pet.outfit}</Text> : null}
+          <View style={[styles.avatarRing, { borderColor: rarity.color }]}>
+            <PetBuddy pet={pet} size={84} onPress={() => setDetail(pet)} showBubble />
           </View>
           <View style={styles.petInfo}>
             <View style={styles.nameRow}>
@@ -94,7 +132,7 @@ export default function PetsScreen() {
             <Text style={styles.petSpecies}>{petLabel(pet.species)} · Lv.{pet.level} · {petMood(pet)}</Text>
             <View style={styles.expTrack}>
               <View style={styles.expFill} />
-              <View style={[styles.expFill, { width: `${expPct}%` }]} />
+              <View style={[styles.expFillActive, { width: `${expPct}%` }]} />
             </View>
             <Text style={styles.expText}>经验 {pet.exp}/{need}</Text>
           </View>
@@ -117,19 +155,22 @@ export default function PetsScreen() {
         </View>
 
         <View style={styles.actions}>
-          {(['feed', 'play', 'bath', 'sleep'] as Action[]).map((a) => {
-            const meta = { feed: ['🍖', '喂食'], play: ['🎾', '玩耍'], bath: ['🛁', '洗澡'], sleep: ['😴', '睡觉'] }[a];
-            return (
-              <TouchableOpacity key={a} style={styles.actionBtn} onPress={() => void handleAction(pet.id, a)}>
-                <Text style={styles.actionEmoji}>{meta[0]}</Text>
-                <Text style={styles.actionText}>{meta[1]}</Text>
-              </TouchableOpacity>
-            );
-          })}
+          {ACTION_BTNS.map((a) => (
+            <TouchableOpacity key={a.key} style={styles.actionBtn} onPress={() => void handleAction(pet.id, a.key)}>
+              <Text style={styles.actionEmoji}>{a.emoji}</Text>
+              <Text style={styles.actionText}>{a.label}</Text>
+            </TouchableOpacity>
+          ))}
+          <TouchableOpacity style={[styles.actionBtn, styles.dressBtn]} onPress={() => setDressPet(pet)}>
+            <Text style={styles.actionEmoji}>👗</Text>
+            <Text style={styles.actionText}>装扮</Text>
+          </TouchableOpacity>
         </View>
       </View>
     );
   };
+
+  const shopList = DECORS.filter((d) => shopSlot === 'all' || d.slot === shopSlot);
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -139,22 +180,22 @@ export default function PetsScreen() {
             <Ionicons name="chevron-back" size={24} color={theme.colors.text} />
           </TouchableOpacity>
           <Text style={styles.title}>我们的宠物</Text>
-          <TouchableOpacity onPress={() => setShowAdd(true)} style={styles.back}>
-            <Ionicons name="add" size={24} color={theme.colors.primary} />
+          <TouchableOpacity onPress={() => setShowShop(true)} style={styles.back}>
+            <Ionicons name="cart" size={22} color={theme.colors.primary} />
           </TouchableOpacity>
         </View>
 
         {/* 金币池 */}
-        <View style={styles.walletCard}>
+        <TouchableOpacity style={styles.walletCard} onPress={() => setShowShop(true)} activeOpacity={0.85}>
           <View style={styles.walletLeft}>
             <Text style={styles.walletEmoji}>🪙</Text>
             <View>
               <Text style={styles.walletLabel}>共同金币池</Text>
-              <Text style={styles.walletHint}>互动赚金币 · 领养稀有宠物</Text>
+              <Text style={styles.walletHint}>互动赚金币 · 点这里去商店换装扮</Text>
             </View>
           </View>
           <Text style={styles.walletNum}>{store.wallet}</Text>
-        </View>
+        </TouchableOpacity>
 
         {store.pets.length === 0 ? (
           <View style={styles.emptyCard}>
@@ -171,7 +212,7 @@ export default function PetsScreen() {
 
         <View style={styles.footNote}>
           <Ionicons name="information-circle-outline" size={15} color={theme.colors.textSub} />
-          <Text style={styles.footText}>宠物两人共同照顾：任一方喂食、玩耍、改名、装扮，另一方都会实时同步。互动赚金币、涨经验、升级，连续照顾还有奖励。</Text>
+          <Text style={styles.footText}>宠物会呼吸、眨眼，摸一摸会弹跳。两人共享金币池和衣橱：任一方买装饰、给宠物穿戴，另一方实时可见。互动赚金币，连续照顾还有奖励。</Text>
         </View>
       </ScrollView>
 
@@ -217,6 +258,56 @@ export default function PetsScreen() {
         </View>
       </Modal>
 
+      {/* 装饰商店 */}
+      <Modal visible={showShop} transparent animationType="slide" onRequestClose={() => setShowShop(false)}>
+        <View style={styles.modalMask}>
+          <View style={styles.modal}>
+            <Text style={styles.modalTitle}>🛍️ 装扮商店</Text>
+            <Text style={styles.walletInline}>🪙 金币池：{store.wallet}　·　已拥有 {store.owned.length} 件</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.slotScroll}>
+              <TouchableOpacity
+                style={[styles.slotChip, shopSlot === 'all' && styles.slotChipActive]}
+                onPress={() => setShopSlot('all')}>
+                <Text style={[styles.slotChipText, shopSlot === 'all' && styles.slotChipTextActive]}>全部</Text>
+              </TouchableOpacity>
+              {DECOR_SLOTS.map((s) => (
+                <TouchableOpacity key={s.key}
+                  style={[styles.slotChip, shopSlot === s.key && styles.slotChipActive]}
+                  onPress={() => setShopSlot(s.key)}>
+                  <Text style={[styles.slotChipText, shopSlot === s.key && styles.slotChipTextActive]}>{s.label}</Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+            <ScrollView style={styles.shopScroll}>
+              <View style={styles.shopGrid}>
+                {shopList.map((d) => {
+                  const owned = store.owned.includes(d.id);
+                  const afford = store.wallet >= d.price;
+                  const r = RARITY_META[d.rarity];
+                  return (
+                    <TouchableOpacity
+                      key={d.id}
+                      style={[styles.shopItem, !owned && !afford && styles.shopItemDisabled]}
+                      onPress={() => void handleBuy(d)}>
+                      <Text style={styles.shopEmoji}>{d.emoji}</Text>
+                      <Text style={styles.shopName}>{d.name}</Text>
+                      <View style={[styles.tinyRarity, { backgroundColor: r.color }]} />
+                      {owned
+                        ? <Text style={styles.shopOwned}>已拥有 ✓</Text>
+                        : <Text style={[styles.shopPrice, !afford && styles.shopPriceNo]}>🪙{d.price}</Text>}
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </ScrollView>
+            <Text style={styles.shopHint}>买好后点宠物的「装扮」按钮给它穿上 · 互动可赚金币</Text>
+            <TouchableOpacity style={styles.modalSave} onPress={() => setShowShop(false)}>
+              <Text style={styles.modalSaveText}>完成</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
       {/* 改名弹窗 */}
       <Modal visible={!!renaming} transparent animationType="fade" onRequestClose={() => setRenaming(null)}>
         <View style={styles.modalMask}>
@@ -236,29 +327,24 @@ export default function PetsScreen() {
         </View>
       </Modal>
 
-      {/* 详情弹窗：成长日记 + 装扮 + 改名/送走 */}
+      {/* 详情弹窗：成长日记 */}
       <Modal visible={!!detail} transparent animationType="slide" onRequestClose={() => setDetail(null)}>
         <View style={styles.modalMask}>
           <View style={styles.modal}>
             {detail && (
               <>
-                <Text style={styles.modalTitle}>{petEmoji(detail.species)} {detail.name} 的成长</Text>
-                <Text style={styles.detailMeta}>{petLabel(detail.species)} · Lv.{detail.level} · 连续照顾 {detail.careStreak} 天 · 连续照顾第 {detail.careStreak} 天有奖</Text>
-                <TouchableOpacity style={styles.inlineBtn} onPress={() => { setRenaming(detail); setRenameDraft(detail.name); }}>
-                  <Text style={styles.inlineBtnText}>✏️ 改名字</Text>
-                </TouchableOpacity>
-                <Text style={styles.fieldLabel}>换装扮</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                  <View style={styles.outfitRow}>
-                    {OUTFITS.map((o, i) => (
-                      <TouchableOpacity key={i}
-                        style={[styles.outfitChip, detail.outfit === o && styles.outfitChipActive]}
-                        onPress={async () => { const s = await setOutfit(detail.id, o); setStore(s); setDetail({ ...detail, outfit: o }); }}>
-                        <Text style={styles.outfitEmoji}>{o || '🚫'}</Text>
-                      </TouchableOpacity>
-                    ))}
+                <View style={styles.detailTop}>
+                  <View style={[styles.detailAvatar, { borderColor: (RARITY_META[petRarity(detail.species)] ?? RARITY_META.common).color }]}>
+                    <PetBuddy pet={detail} size={110} />
                   </View>
-                </ScrollView>
+                  <View style={styles.detailTopInfo}>
+                    <Text style={styles.modalTitle}>{detail.name}</Text>
+                    <Text style={styles.detailMeta}>{petLabel(detail.species)} · Lv.{detail.level} · 连续照顾 {detail.careStreak} 天</Text>
+                    <TouchableOpacity style={styles.inlineBtn} onPress={() => { setRenaming(detail); setRenameDraft(detail.name); }}>
+                      <Text style={styles.inlineBtnText}>✏️ 改名字</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
                 <Text style={styles.fieldLabel}>成长日记</Text>
                 <ScrollView style={styles.diaryScroll}>
                   {detail.diary.length === 0 && <Text style={styles.diaryEmpty}>还没有日记，多互动记录美好瞬间～</Text>}
@@ -280,6 +366,59 @@ export default function PetsScreen() {
                     <Text style={styles.modalSaveText}>完成</Text>
                   </TouchableOpacity>
                 </View>
+              </>
+            )}
+          </View>
+        </View>
+      </Modal>
+
+      {/* 装扮弹窗：从衣橱里挑装饰穿到宠物身上 */}
+      <Modal visible={!!dressPet} transparent animationType="slide" onRequestClose={() => setDressPet(null)}>
+        <View style={styles.modalMask}>
+          <View style={styles.modal}>
+            {dressPet && (
+              <>
+                <Text style={styles.modalTitle}>👗 给 {dressPet.name} 装扮</Text>
+                <View style={styles.dressPreview}>
+                  <PetBuddy pet={dressPet} size={130} showBubble />
+                </View>
+                <Text style={styles.walletInline}>🪙 金币池：{store.wallet}　·　衣橱 {store.owned.length} 件（点没买的去商店）</Text>
+                {DECOR_SLOTS.map((s) => {
+                  const wornId = dressPet.wear?.[s.key];
+                  const ownedInSlot = DECORS.filter((d) => d.slot === s.key && store.owned.includes(d.id));
+                  return (
+                    <View key={s.key} style={styles.dressSection}>
+                      <View style={styles.dressSectionHead}>
+                        <Text style={styles.dressSectionLabel}>{s.label}（{s.pos}）</Text>
+                        {wornId ? (
+                          <TouchableOpacity onPress={() => void handleUnequip(dressPet, s.key)}>
+                            <Text style={styles.takeOff}>脱下</Text>
+                          </TouchableOpacity>
+                        ) : null}
+                      </View>
+                      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                        <View style={styles.outfitRow}>
+                          {ownedInSlot.length === 0 && (
+                            <Text style={styles.noOwned}>还没买{ s.label }，去商店看看</Text>
+                          )}
+                          {ownedInSlot.map((d) => {
+                            const active = wornId === d.id;
+                            return (
+                              <TouchableOpacity key={d.id}
+                                style={[styles.outfitChip, active && styles.outfitChipActive]}
+                                onPress={() => void handleEquip(dressPet, d)}>
+                                <Text style={styles.outfitEmoji}>{d.emoji}</Text>
+                              </TouchableOpacity>
+                            );
+                          })}
+                        </View>
+                      </ScrollView>
+                    </View>
+                  );
+                })}
+                <TouchableOpacity style={styles.modalSave} onPress={() => setDressPet(null)}>
+                  <Text style={styles.modalSaveText}>完成</Text>
+                </TouchableOpacity>
               </>
             )}
           </View>
@@ -309,10 +448,8 @@ const styles = StyleSheet.create({
   emptyBtnText: { color: '#fff', fontWeight: '700', fontSize: theme.font.md },
   petCard: { backgroundColor: theme.colors.card, marginHorizontal: 16, marginTop: 14, borderRadius: theme.radius.md, padding: 16, borderWidth: 1, borderColor: theme.colors.border },
   petTop: { flexDirection: 'row', alignItems: 'center' },
-  petAvatar: { width: 58, height: 58, borderRadius: 29, backgroundColor: theme.colors.primaryLight, alignItems: 'center', justifyContent: 'center', borderWidth: 2 },
-  petEmoji: { fontSize: 32 },
-  petOutfit: { position: 'absolute', top: -10, right: -6, fontSize: 20 },
-  petInfo: { flex: 1, marginLeft: 12 },
+  avatarRing: { width: 96, height: 96, borderRadius: 48, backgroundColor: theme.colors.primaryLight, alignItems: 'center', justifyContent: 'center', borderWidth: 2, marginRight: 6 },
+  petInfo: { flex: 1, marginLeft: 8 },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   petName: { fontSize: theme.font.lg, fontWeight: '800', color: theme.colors.text },
   rarityTag: { borderRadius: 8, paddingHorizontal: 7, paddingVertical: 2 },
@@ -320,6 +457,7 @@ const styles = StyleSheet.create({
   petSpecies: { fontSize: 11, color: theme.colors.textSub, marginTop: 3 },
   expTrack: { height: 6, borderRadius: 3, backgroundColor: theme.colors.bg, marginTop: 8, overflow: 'hidden' },
   expFill: { position: 'absolute', left: 0, top: 0, height: 6, width: '100%', backgroundColor: 'rgba(255,92,138,0.12)' },
+  expFillActive: { position: 'absolute', left: 0, top: 0, height: 6, backgroundColor: '#FF5C8A' },
   expText: { fontSize: 9, color: theme.colors.textSub, marginTop: 3 },
   bars: { marginTop: 14 },
   barRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
@@ -329,12 +467,13 @@ const styles = StyleSheet.create({
   barNum: { width: 30, textAlign: 'right', fontSize: theme.font.xs, color: theme.colors.textSub },
   actions: { flexDirection: 'row', gap: 8, marginTop: 14 },
   actionBtn: { flex: 1, backgroundColor: theme.colors.primarySoft, borderRadius: 12, paddingVertical: 10, alignItems: 'center' },
+  dressBtn: { backgroundColor: '#FFF0E0' },
   actionEmoji: { fontSize: 22 },
   actionText: { fontSize: theme.font.xs, color: theme.colors.text, marginTop: 2 },
   footNote: { flexDirection: 'row', alignItems: 'flex-start', marginHorizontal: 20, marginTop: 20, gap: 6 },
   footText: { flex: 1, fontSize: 11, color: theme.colors.textSub, lineHeight: 17 },
   modalMask: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', alignItems: 'center', padding: 20 },
-  modal: { width: '100%', maxHeight: '86%', backgroundColor: theme.colors.card, borderRadius: theme.radius.lg, padding: 20 },
+  modal: { width: '100%', maxHeight: '88%', backgroundColor: theme.colors.card, borderRadius: theme.radius.lg, padding: 20 },
   modalTitle: { fontSize: theme.font.lg, fontWeight: '800', color: theme.colors.text, marginBottom: 8 },
   walletInline: { fontSize: theme.font.sm, color: '#A96B20', marginBottom: 6 },
   fieldLabel: { fontSize: theme.font.xs, color: theme.colors.textSub, marginBottom: 8, marginTop: 12 },
@@ -352,15 +491,14 @@ const styles = StyleSheet.create({
   modalBtns: { flexDirection: 'row', gap: 10, marginTop: 16 },
   modalCancel: { flex: 1, backgroundColor: theme.colors.bg, borderRadius: 12, paddingVertical: 13, alignItems: 'center' },
   modalCancelText: { color: theme.colors.textSub, fontWeight: '700' },
-  modalSave: { flex: 1, backgroundColor: theme.colors.primary, borderRadius: 12, paddingVertical: 13, alignItems: 'center' },
+  modalSave: { backgroundColor: theme.colors.primary, borderRadius: 12, paddingVertical: 13, alignItems: 'center', marginTop: 14 },
   modalSaveText: { color: '#fff', fontWeight: '700' },
+  detailTop: { flexDirection: 'row', alignItems: 'center' },
+  detailAvatar: { width: 120, height: 120, borderRadius: 60, backgroundColor: theme.colors.primaryLight, alignItems: 'center', justifyContent: 'center', borderWidth: 2 },
+  detailTopInfo: { flex: 1, marginLeft: 16 },
   detailMeta: { fontSize: theme.font.xs, color: theme.colors.textSub, marginBottom: 6 },
   inlineBtn: { alignSelf: 'flex-start', backgroundColor: theme.colors.primarySoft, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 7, marginTop: 6 },
   inlineBtnText: { fontSize: theme.font.sm, color: theme.colors.primary, fontWeight: '600' },
-  outfitRow: { flexDirection: 'row', gap: 8 },
-  outfitChip: { width: 46, height: 46, borderRadius: 12, backgroundColor: theme.colors.bg, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: 'transparent' },
-  outfitChipActive: { borderColor: theme.colors.primary, backgroundColor: theme.colors.primarySoft },
-  outfitEmoji: { fontSize: 24 },
   diaryScroll: { maxHeight: 180, marginTop: 4 },
   diaryEmpty: { fontSize: theme.font.sm, color: theme.colors.textSub, textAlign: 'center', paddingVertical: 20 },
   diaryItem: { flexDirection: 'row', paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: theme.colors.border },
@@ -369,4 +507,31 @@ const styles = StyleSheet.create({
   diaryText: { fontSize: theme.font.sm, color: theme.colors.text },
   diaryAt: { fontSize: 10, color: theme.colors.textSub, marginTop: 2 },
   releaseText: { color: theme.colors.red, fontWeight: '700' },
+  // 商店
+  slotScroll: { marginTop: 4 },
+  slotChip: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 16, backgroundColor: theme.colors.bg, marginRight: 8, borderWidth: 1, borderColor: theme.colors.border },
+  slotChipActive: { backgroundColor: theme.colors.primary, borderColor: theme.colors.primary },
+  slotChipText: { fontSize: theme.font.xs, color: theme.colors.textSub },
+  slotChipTextActive: { color: '#fff', fontWeight: '700' },
+  shopScroll: { maxHeight: 340, marginTop: 10 },
+  shopGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  shopItem: { width: '30%', backgroundColor: theme.colors.bg, borderRadius: 14, paddingVertical: 12, alignItems: 'center', borderWidth: 1, borderColor: theme.colors.border },
+  shopItemDisabled: { opacity: 0.55 },
+  shopEmoji: { fontSize: 34 },
+  shopName: { fontSize: theme.font.xs, color: theme.colors.text, marginTop: 4 },
+  shopPrice: { fontSize: theme.font.xs, color: '#A96B20', fontWeight: '700', marginTop: 3 },
+  shopPriceNo: { color: theme.colors.red },
+  shopOwned: { fontSize: theme.font.xs, color: '#3CB37A', fontWeight: '700', marginTop: 3 },
+  shopHint: { fontSize: 10, color: theme.colors.textSub, textAlign: 'center', marginTop: 10 },
+  // 装扮
+  dressPreview: { alignItems: 'center', justifyContent: 'center', paddingVertical: 8 },
+  dressSection: { marginTop: 12 },
+  dressSectionHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  dressSectionLabel: { fontSize: theme.font.xs, color: theme.colors.text, fontWeight: '700' },
+  takeOff: { fontSize: theme.font.xs, color: theme.colors.red },
+  outfitRow: { flexDirection: 'row', gap: 8, marginTop: 6, alignItems: 'center' },
+  outfitChip: { width: 46, height: 46, borderRadius: 12, backgroundColor: theme.colors.bg, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: 'transparent' },
+  outfitChipActive: { borderColor: theme.colors.primary, backgroundColor: theme.colors.primarySoft },
+  outfitEmoji: { fontSize: 26 },
+  noOwned: { fontSize: theme.font.xs, color: theme.colors.textSub },
 });
