@@ -1,6 +1,7 @@
 /**
- * 今日记录（经期量 / 症状 / 情绪 / 备注 / 周期设置）——情侣云端共享。
- * 一方填写，另一方实时可见。沿用「本地缓存 + 云端 RPC + Realtime 订阅」模式。
+ * 今日记录（经期日历 / 流量 / 颜色 / 痛经 / 爱爱 / 症状 / 心情 / 备注 / 周期设置）
+ * ——情侣云端共享，一方填写另一方实时可见。
+ * 照参考图做成日历视图，含月经期/预测经期/排卵期/排卵日标记。
  * 所有外部数据统一清洗，杜绝脏数据导致渲染崩溃。
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -10,18 +11,26 @@ const KEY = 'tongxing.dailyLog.v1';
 
 export type Flow = '少' | '中' | '多' | '无';
 export const FLOW_OPTIONS: Flow[] = ['少', '中', '多', '无'];
-export const SYMPTOMS = ['腹痛', '腰酸', '头痛', '乳房胀', '恶心', '疲劳', '腹胀', '失眠'];
+export const COLORS = ['鲜红', '暗红', '浅红', '褐色', '黑色'];
+export const PAINS = ['无', '轻微', '中等', '严重'];
+export const INTIMACY = ['无', '有'];
+export const SYMPTOMS = ['腹痛', '腰酸', '头痛', '乳房胀', '恶心', '疲劳', '腹胀', '失眠', '长痘', '食欲增'];
 export const MOODS = [
   { emoji: '😊', label: '开心' }, { emoji: '😌', label: '平静' },
   { emoji: '😔', label: '低落' }, { emoji: '😤', label: '烦躁' },
   { emoji: '😪', label: '疲惫' }, { emoji: '😣', label: '不舒服' },
+  { emoji: '🥰', label: '甜蜜' }, { emoji: '😶', label: '无感' },
 ];
 
 export interface DayEntry {
-  date: string;           // YYYY-MM-DD
-  flow: Flow | '';
+  date: string;            // YYYY-MM-DD
+  flow: Flow | '';         // 流量
+  color: string;           // 颜色
+  pain: string;            // 痛经
+  intimacy: string;        // 爱爱
+  periodOver: string;      // 月经走喽：'是'|'否'
   symptoms: string[];
-  moods: string[];        // 存 label，如 '开心'
+  moods: string[];
   note: string;
 }
 export interface CycleSettings { cycleDays: number; periodDays: number }
@@ -39,12 +48,20 @@ function emptyData(): DailyLogData {
   return { days: {}, settings: { cycleDays: 28, periodDays: 7 } };
 }
 
+function pick(v: unknown, options: readonly string[]): string {
+  return typeof v === 'string' && options.includes(v) ? v : '';
+}
+
 function sanitizeEntry(x: unknown, key: string): DayEntry {
   const o = (x && typeof x === 'object') ? x as Record<string, unknown> : {};
   const flow = FLOW_OPTIONS.includes(o.flow as Flow) ? o.flow as Flow : '';
   return {
     date: typeof o.date === 'string' ? o.date : key,
     flow,
+    color: pick(o.color, COLORS),
+    pain: pick(o.pain, PAINS),
+    intimacy: pick(o.intimacy, INTIMACY),
+    periodOver: pick(o.periodOver, ['是', '否']),
     symptoms: Array.isArray(o.symptoms) ? o.symptoms.filter((s): s is string => typeof s === 'string') : [],
     moods: Array.isArray(o.moods) ? o.moods.filter((s): s is string => typeof s === 'string') : [],
     note: typeof o.note === 'string' ? o.note : '',
@@ -68,7 +85,6 @@ function sanitize(x: unknown): DailyLogData {
   };
 }
 
-/** 读本地缓存（秒开） */
 export async function loadDailyLog(): Promise<DailyLogData> {
   try {
     const raw = await AsyncStorage.getItem(KEY);
@@ -78,19 +94,19 @@ export async function loadDailyLog(): Promise<DailyLogData> {
   }
 }
 
-/** 取某一天记录（无则空条目） */
 export function getEntry(data: DailyLogData, date: string): DayEntry {
-  return data.days[date] ?? { date, flow: '', symptoms: [], moods: [], note: '' };
+  return data.days[date] ?? {
+    date, flow: '', color: '', pain: '', intimacy: '', periodOver: '',
+    symptoms: [], moods: [], note: '',
+  };
 }
 
-/** 本地改动 + 推送云端 */
 export async function saveDailyLog(data: DailyLogData): Promise<void> {
   const clean = sanitize(data);
   await AsyncStorage.setItem(KEY, JSON.stringify(clean));
   void saveCoupleDailyLog(clean as unknown as Record<string, unknown>);
 }
 
-/** 更新某一天 */
 export async function updateDay(data: DailyLogData, date: string, patch: Partial<DayEntry>): Promise<DailyLogData> {
   const next: DailyLogData = {
     ...data,
@@ -100,14 +116,12 @@ export async function updateDay(data: DailyLogData, date: string, patch: Partial
   return next;
 }
 
-/** 更新周期设置 */
 export async function updateCycle(data: DailyLogData, settings: CycleSettings): Promise<DailyLogData> {
   const next: DailyLogData = { ...data, settings };
   await saveDailyLog(next);
   return next;
 }
 
-/** 从云端拉取覆盖本地（云端不可用返回 null，保留本地） */
 export async function syncDailyLogFromCloud(): Promise<DailyLogData | null> {
   const remote = await getCoupleDailyLog();
   if (!remote) return null;
@@ -116,10 +130,105 @@ export async function syncDailyLogFromCloud(): Promise<DailyLogData | null> {
   return clean;
 }
 
-/** 订阅：对方改动时自动拉取并回调 */
 export function subscribeDailyLog(onChange: (data: DailyLogData) => void): () => void {
   return subscribeCoupleExtras((table) => {
     if (table !== 'daily_log') return;
     void syncDailyLogFromCloud().then((d) => { if (d) onChange(d); }).catch(() => {});
   });
+}
+
+/** ---------- 日历辅助 ---------- */
+
+export type DayStatus = 'period' | 'predicted' | 'ovulation' | 'ovulationDay' | 'none';
+
+function parseDate(s: string): Date {
+  const [y, m, d] = s.split('-').map(Number);
+  return new Date(y, (m || 1) - 1, d || 1);
+}
+
+function fmtDate(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function addDays(d: Date, n: number): Date {
+  const x = new Date(d);
+  x.setDate(x.getDate() + n);
+  return x;
+}
+
+/** 找所有实际经期开始日（连续经期段的第一天） */
+function periodStarts(data: DailyLogData): string[] {
+  const periodDates = Object.keys(data.days)
+    .filter((k) => data.days[k].flow && data.days[k].flow !== '无')
+    .sort();
+  const starts: string[] = [];
+  let prev: Date | null = null;
+  for (const k of periodDates) {
+    const cur = parseDate(k);
+    if (!prev || (cur.getTime() - prev.getTime()) > 86400000) starts.push(k);
+    prev = cur;
+  }
+  return starts;
+}
+
+/** 某天的预测/实际状态 */
+export function getDayStatus(date: string, data: DailyLogData): DayStatus {
+  const entry = data.days[date];
+  if (entry && entry.flow && entry.flow !== '无') return 'period';
+
+  const starts = periodStarts(data);
+  if (!starts.length) return 'none';
+
+  const lastStart = parseDate(starts[starts.length - 1]);
+  const cycle = data.settings.cycleDays;
+  const period = data.settings.periodDays;
+  const target = parseDate(date);
+
+  // 也检查历史周期（过去日期落在哪次经期/排卵期）
+  let predict = addDays(lastStart, cycle);
+  // 向前多找几个周期，覆盖本月历史
+  const anchors: Date[] = [];
+  for (let i = 6; i >= 0; i--) anchors.push(addDays(lastStart, cycle * i));
+  if (target < addDays(lastStart, cycle)) anchors.push(addDays(lastStart, -cycle));
+
+  for (const anchor of anchors) {
+    const pEnd = addDays(anchor, period - 1);
+    if (target >= anchor && target <= pEnd) return 'predicted';
+    const ovuDay = addDays(anchor, -14);
+    if (fmtDate(ovuDay) === date) return 'ovulationDay';
+    if (target >= addDays(ovuDay, -5) && target <= addDays(ovuDay, 4)) return 'ovulation';
+  }
+  void predict;
+  return 'none';
+}
+
+/** 生成某月的日历格子（周日开头，前后补 null），固定 42 格 */
+export function buildMonthGrid(year: number, month: number): (string | null)[] {
+  const first = new Date(year, month, 1);
+  const startPad = first.getDay();
+  const cells: (string | null)[] = [];
+  for (let i = 0; i < startPad; i++) cells.push(null);
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  for (let d = 1; d <= daysInMonth; d++) {
+    cells.push(`${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`);
+  }
+  while (cells.length < 42) cells.push(null);
+  return cells;
+}
+
+/** 经期规律解读 */
+export function cycleInsight(data: DailyLogData): string {
+  const starts = periodStarts(data);
+  if (starts.length < 2) return '记录满两个周期后，这里会帮你解读经期规律';
+  const diffs: number[] = [];
+  for (let i = 1; i < starts.length; i++) {
+    const diff = Math.round((parseDate(starts[i]).getTime() - parseDate(starts[i - 1]).getTime()) / 86400000);
+    if (diff > 10 && diff < 60) diffs.push(diff);
+  }
+  if (!diffs.length) return '继续记录，帮你解读经期规律';
+  const avg = Math.round(diffs.reduce((a, b) => a + b, 0) / diffs.length);
+  const delta = Math.abs(avg - data.settings.cycleDays);
+  if (delta <= 2) return `最近周期平均 ${avg} 天，与设置规律一致，状态稳定`;
+  if (avg > data.settings.cycleDays) return `最近周期平均 ${avg} 天，比设置的长 ${delta} 天，可留意身体状态`;
+  return `最近周期平均 ${avg} 天，比设置的短 ${delta} 天，可留意身体状态`;
 }
