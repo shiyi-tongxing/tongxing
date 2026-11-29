@@ -18,8 +18,12 @@ struct IslandAttributes: ActivityAttributes {
         // 更新时间文案
         var timeText: String
         var isLive: Bool
-        // 自定义背景图版本号：图片变更后 +1，强制 Widget 重绘并从共享容器重新读图
+        // 自定义背景图版本号：图片变更后 +1，强制 Widget 重绘
         var bgVersion: Int
+        // 自定义背景图（压缩后的 JPEG base64）。
+        // 免费 Apple ID 侧载时 App Group 不生效，无法用共享文件；改由 ContentState
+        // 直接把图片数据随 Live Activity 传给 Widget。为空表示无自定义背景。
+        var bgBase64: String
     }
 
     // 稳定标识（用于区分活动，无实际展示用途）
