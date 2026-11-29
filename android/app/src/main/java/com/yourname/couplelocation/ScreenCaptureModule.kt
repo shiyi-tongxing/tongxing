@@ -177,8 +177,32 @@ class ScreenCaptureModule(private val reactContext: ReactApplicationContext) :
         var reader: ImageReader? = null
         var vd: VirtualDisplay? = null
         val settled = java.util.concurrent.atomic.AtomicBoolean(false)
-        fun resolveOnce(b64: String) { if (settled.compareAndSet(false, true)) promise.resolve(b64) }
-        fun rejectOnce(code: String, msg: String) { if (settled.compareAndSet(false, true)) promise.reject(code, msg) }
+        // 关键修复：资源（reader/vd/前台服务）只允许释放一次。
+        // 之前成功回调 finally 和超时回调会同时释放，二次 close/release 触发 native 崩溃（闪退）。
+        val released = java.util.concurrent.atomic.AtomicBoolean(false)
+        val mainHandler = Handler(Looper.getMainLooper())
+        fun releaseOnce() {
+            if (!released.compareAndSet(false, true)) return
+            try { reader?.setOnImageAvailableListener(null, null) } catch (_: Exception) {}
+            try { vd?.release() } catch (_: Exception) {}
+            try { reader?.close() } catch (_: Exception) {}
+            stopCaptureForegroundService()
+        }
+        fun resolveOnce(b64: String) {
+            if (settled.compareAndSet(false, true)) {
+                Companion.lastError = ""
+                promise.resolve(b64)
+                // 先回执再异步释放，避免在同一调用栈里 close 正在回调的 reader
+                mainHandler.post { releaseOnce() }
+            }
+        }
+        fun rejectOnce(code: String, msg: String) {
+            if (settled.compareAndSet(false, true)) {
+                Companion.lastError = "$code: $msg"
+                promise.reject(code, msg)
+                mainHandler.post { releaseOnce() }
+            }
+        }
         try {
             val wm = reactContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
             val display: Display = wm.defaultDisplay
@@ -198,58 +222,50 @@ class ScreenCaptureModule(private val reactContext: ReactApplicationContext) :
             val surface = reader.surface
 
             vd = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                // Android 14+：截屏类投影需声明 mediaProjection 前台服务类型；
-                // 这里用 FLAG_AUTO_MIRROR，授权已在前台 Activity 完成。
                 mp.createVirtualDisplay(
                     "TongxingCapture", targetW, targetH, density,
                     DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                    surface, null, null
+                    surface, null, mainHandler
                 )
             } else {
                 @Suppress("DEPRECATION")
                 mp.createVirtualDisplay(
                     "TongxingCapture", targetW, targetH, density,
                     DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                    surface, null, null
+                    surface, null, mainHandler
                 )
             }
 
+            // listener 用主线程 handler，回调有序，避免并发 close
             reader.setOnImageAvailableListener({ r ->
+                if (settled.get()) return@setOnImageAvailableListener
+                var image: android.media.Image? = null
                 try {
-                    val image = r.acquireLatestImage()
+                    image = r.acquireLatestImage()
                     if (image == null) {
                         rejectOnce("NO_FRAME", "未捕获到屏幕画面")
                         return@setOnImageAvailableListener
                     }
-                    try {
-                        val plane = image.planes[0]
-                        val buf = plane.buffer
-                        val bytes = ByteArray(buf.remaining())
-                        buf.get(bytes)
-                        // JPEG 已编码，直接 base64；quality 参数对 JPEG ImageReader 不生效，
-                        // 通过缩放尺寸控制体积。
-                        val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-                        Companion.lastError = ""
-                        resolveOnce(b64)
-                    } finally {
-                        image.close()
-                    }
+                    val plane = image.planes[0]
+                    val buf = plane.buffer
+                    val bytes = ByteArray(buf.remaining())
+                    buf.get(bytes)
+                    val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                    resolveOnce(b64)
                 } catch (e: Exception) {
                     rejectOnce("CAPTURE_ERR", e.message ?: "截屏失败")
                 } finally {
-                    releaseQuietly(vd, reader)
+                    try { image?.close() } catch (_: Exception) {}
                 }
-            }, null)
+            }, mainHandler)
 
-            // 超时兜底：1.5 秒内没拿到帧就报错，避免永久挂起
-            Handler(Looper.getMainLooper()).postDelayed({
+            // 超时兜底：1.5 秒内没拿到帧就报错，避免永久挂起（只触发一次）
+            mainHandler.postDelayed({
                 rejectOnce("TIMEOUT", "截屏超时，请重试")
-                releaseQuietly(vd, reader)
             }, 1500)
 
         } catch (e: Exception) {
             Companion.lastError = "VIRTUAL_DISPLAY_FAIL: " + (e.message ?: "创建截屏画面失败")
-            releaseQuietly(vd, reader)
             rejectOnce("ERROR", Companion.lastError)
         }
     }
@@ -279,9 +295,4 @@ class ScreenCaptureModule(private val reactContext: ReactApplicationContext) :
         } catch (_: Exception) {}
     }
 
-    private fun releaseQuietly(vd: VirtualDisplay?, reader: ImageReader?) {
-        try { vd?.release() } catch (_: Exception) {}
-        try { reader?.close() } catch (_: Exception) {}
-        stopCaptureForegroundService()
-    }
 }
