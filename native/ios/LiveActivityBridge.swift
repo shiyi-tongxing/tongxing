@@ -81,8 +81,15 @@ class LiveActivityBridge: NSObject {
       reject("BG_NO_CONTAINER", "无法访问共享存储", nil)
       return
     }
-    guard let data = Data(base64Encoded: base64) else {
-      reject("BG_BAD_DATA", "图片数据无效", nil)
+    // 容错：expo-image-picker / FileSystem 读出的字符串可能带 "data:image/jpeg;base64," 前缀，
+    // Data(base64Encoded:) 遇到前缀会直接返回 nil。先剥前缀、去掉空白再解码。
+    var clean = base64.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let comma = clean.range(of: ","), clean.lowercased().hasPrefix("data:") {
+      clean = String(clean[comma.upperBound...])
+    }
+    clean = clean.filter { !$0.isWhitespace }
+    guard let data = Data(base64Encoded: clean, options: .ignoreUnknownCharacters), !data.isEmpty else {
+      reject("BG_BAD_DATA", "图片数据无效(base64长度\(base64.count))", nil)
       return
     }
     let file = container.appendingPathComponent("lockscreen_bg.jpg")
