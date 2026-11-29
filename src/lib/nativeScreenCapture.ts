@@ -14,6 +14,8 @@ interface CaptureNative {
   requestPermission(): Promise<boolean>;
   capture(maxWidth: number, quality: number): Promise<string>;
   getLastCaptureError?(): Promise<string>;
+  getCrashLog?(): Promise<string>;
+  clearCrashLog?(): void;
   release?(): void;
   releaseSession?(): void;
 }
@@ -76,6 +78,25 @@ export async function getCaptureLastError(): Promise<string> {
   } catch {
     return '';
   }
+}
+
+/** 读取崩溃日志（安卓，诊断闪退用）；无日志返回空串 */
+export async function getCrashLog(): Promise<string> {
+  const m = mod() as any;
+  if (!m || typeof m.getCrashLog !== 'function') return '';
+  try {
+    return (await m.getCrashLog()) || '';
+  } catch {
+    return '';
+  }
+}
+
+/** 清除崩溃日志 */
+export function clearCrashLog(): void {
+  try {
+    const m = mod() as any;
+    if (m && typeof m.clearCrashLog === 'function') m.clearCrashLog();
+  } catch {}
 }
 
 /** 释放截屏会话（重新授权时用） */
