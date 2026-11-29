@@ -7,8 +7,8 @@ import { createClient, type RealtimePostgresChangesPayload } from '@supabase/sup
 import type { LocationRow, LocationSample, Profile, StayRow } from './types';
 import { mapPairError } from './types';
 
-const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL;
-const SUPABASE_ANON_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+export const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL ?? '';
+export const SUPABASE_ANON_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? '';
 
 if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
   console.warn(
@@ -80,6 +80,36 @@ export async function ensureSignedIn(): Promise<string> {
 export async function getMyUserId(): Promise<string | null> {
   const { data } = await supabase.auth.getUser();
   return data.user?.id ?? null;
+}
+
+/** v53：读取当前会话的访问/刷新凭证，供原生常驻服务独立鉴权使用 */
+export async function getAuthTokens(): Promise<{ accessToken: string; refreshToken: string } | null> {
+  const { data } = await supabase.auth.getSession();
+  const s = data.session;
+  if (!s?.access_token || !s.refresh_token) return null;
+  return { accessToken: s.access_token, refreshToken: s.refresh_token };
+}
+
+/**
+ * v53：把原生常驻服务续期后的最新凭证注入回 supabase session。
+ * App 后台期间原生会 refresh token（refresh_token 轮换），JS 手里的旧 token 已失效；
+ * 注入后 JS 与原生统一用同一份，避免 JS 用旧 token 覆盖导致重新登录换 user。
+ */
+export async function applyNativeTokens(accessToken: string, refreshToken: string): Promise<boolean> {
+  if (!accessToken || !refreshToken) return false;
+  const { data } = await supabase.auth.getSession();
+  const cur = data.session;
+  // 已是同一份则跳过，避免无谓 setSession
+  if (cur?.access_token === accessToken && cur?.refresh_token === refreshToken) return true;
+  const { error } = await supabase.auth.setSession({
+    access_token: accessToken,
+    refresh_token: refreshToken,
+  });
+  if (error) {
+    console.warn('[同行] 注入原生凭证失败:', error.message);
+    return false;
+  }
+  return true;
 }
 
 /** ---------- 用户资料 ---------- */
@@ -837,5 +867,100 @@ export async function diagnoseScreenShare(requestId: string): Promise<{
     createdAt: typeof row.created_at === 'string' ? (row.created_at as string) : undefined,
     respondedAt: typeof row.responded_at === 'string' ? (row.responded_at as string) : undefined,
     shotCount: shots.length,
+  };
+}
+
+/** ==================== 三个情侣共享功能 ====================
+ *  今日记录 / 悄悄话心愿 / 宠物 —— 复用「情侣共享一行 + RPC + Realtime」模式。
+ *  与纪念日一致：一对情侣共享同一行（owner_id = couple_owner_id()），一方改动实时推给另一方。
+ */
+
+export async function getCoupleDailyLog(): Promise<Record<string, unknown> | null> {
+  try {
+    const { data, error } = await supabase.rpc('get_couple_daily_log');
+    if (error) return null;
+    if (!data) return null;
+    const row = data as { data?: unknown; updated_at?: string };
+    return {
+      data: (row.data && typeof row.data === 'object') ? row.data as Record<string, unknown> : {},
+      updated_at: row.updated_at,
+    };
+  } catch { return null; }
+}
+
+export async function saveCoupleDailyLog(data: Record<string, unknown>): Promise<boolean> {
+  try {
+    const { error } = await supabase.rpc('save_couple_daily_log', { p_data: data });
+    if (error) { console.warn('[同行] 今日记录云端同步失败:', error.message); return false; }
+    return true;
+  } catch { return false; }
+}
+
+export async function getCoupleNotes(): Promise<{ whisper: string; wishes: unknown[]; updated_at?: string } | null> {
+  try {
+    const { data, error } = await supabase.rpc('get_couple_notes');
+    if (error || !data) return null;
+    const row = data as { whisper?: string; wishes?: unknown; updated_at?: string };
+    return {
+      whisper: typeof row.whisper === 'string' ? row.whisper : '',
+      wishes: Array.isArray(row.wishes) ? row.wishes : [],
+      updated_at: row.updated_at,
+    };
+  } catch { return null; }
+}
+
+export async function saveCoupleNotes(whisper: string, wishes: unknown[]): Promise<boolean> {
+  try {
+    const { error } = await supabase.rpc('save_couple_notes', { p_whisper: whisper, p_wishes: wishes });
+    if (error) { console.warn('[同行] 悄悄话云端同步失败:', error.message); return false; }
+    return true;
+  } catch { return false; }
+}
+
+export async function getCouplePets(): Promise<{ pets: unknown[]; updated_at?: string } | null> {
+  try {
+    const { data, error } = await supabase.rpc('get_couple_pets');
+    if (error || !data) return null;
+    const row = data as { pets?: unknown; updated_at?: string };
+    return {
+      pets: Array.isArray(row.pets) ? row.pets : [],
+      updated_at: row.updated_at,
+    };
+  } catch { return null; }
+}
+
+export async function saveCouplePets(pets: unknown[]): Promise<boolean> {
+  try {
+    const { error } = await supabase.rpc('save_couple_pets', { p_pets: pets });
+    if (error) { console.warn('[同行] 宠物云端同步失败:', error.message); return false; }
+    return true;
+  } catch { return false; }
+}
+
+/**
+ * 订阅三张共享表的变化：任一方改动，另一方立即收到回调。
+ * RLS 保证只会收到「我或伴侣」那一行，因此无需 filter。
+ */
+export function subscribeCoupleExtras(onChange: (table: 'daily_log' | 'notes' | 'pets') => void): () => void {
+  const topic = `couple-extras-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  let channel: ReturnType<typeof supabase.channel> | null = null;
+  try {
+    channel = supabase.channel(topic);
+    const mk = (table: 'couple_daily_log' | 'couple_notes' | 'couple_pets', key: 'daily_log' | 'notes' | 'pets') =>
+      (payload: RealtimePostgresChangesPayload<Record<string, unknown>>) => {
+        try {
+          const row = payload.new as Record<string, unknown> | null;
+          if (row && typeof row.owner_id === 'string') onChange(key);
+        } catch {}
+      };
+    channel.on('postgres_changes', { event: '*', schema: 'public', table: 'couple_daily_log' }, mk('couple_daily_log', 'daily_log'));
+    channel.on('postgres_changes', { event: '*', schema: 'public', table: 'couple_notes' }, mk('couple_notes', 'notes'));
+    channel.on('postgres_changes', { event: '*', schema: 'public', table: 'couple_pets' }, mk('couple_pets', 'pets'));
+    channel.subscribe();
+  } catch (e) {
+    console.warn('[同行] 订阅共享功能失败:', e);
+  }
+  return () => {
+    if (channel) { try { void supabase.removeChannel(channel); } catch {} }
   };
 }
