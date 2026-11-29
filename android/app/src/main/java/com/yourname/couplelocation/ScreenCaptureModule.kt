@@ -3,7 +3,6 @@ package com.yourname.couplelocation
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
 import android.graphics.ImageFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -22,13 +21,14 @@ import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
-import java.io.ByteArrayOutputStream
 
 /**
  * 安卓端截屏模块：MediaProjection 截取整个屏幕（含其他 App），压缩成 JPEG base64 回传 JS。
  *
  * 授权策略：首次调用 requestPermission 弹系统授权框；拿到 resultCode+Intent 后在本进程缓存，
  * 之后 capture 直接复用投影对象，不再重复弹窗（对应「授权一次后免确认」）。
+ * 关键修复：授权回调里只保存凭证、不立即 getMediaProjection —— 部分国产 ROM 在回调里创建
+ * 投影会抛异常，之前被误判成「未授权」。现在投影延迟到真正截屏时创建，并把真实错误码透传。
  * 注意：Android 系统不允许永久授权——App 进程被杀 / 重启后需重新授权一次。
  */
 class ScreenCaptureModule(private val reactContext: ReactApplicationContext) :
@@ -41,6 +41,8 @@ class ScreenCaptureModule(private val reactContext: ReactApplicationContext) :
         @Volatile private var mediaProjection: MediaProjection? = null
         @Volatile private var resultCode: Int = 0
         @Volatile private var resultData: Intent? = null
+        // 最近一次授权/截屏失败的真实原因，JS 读取后精确展示（避免错误被吞成笼统的 false）
+        @Volatile private var lastError: String = ""
     }
 
     private var pendingPromise: Promise? = null
@@ -57,10 +59,10 @@ class ScreenCaptureModule(private val reactContext: ReactApplicationContext) :
         promise.resolve(Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP)
     }
 
-    /** 是否已经拿到投影授权（进程内） */
+    /** 是否已经拿到投影授权（进程内）。保存了凭证即视为已授权，投影对象延迟创建。 */
     @ReactMethod
     fun hasPermission(promise: Promise) {
-        promise.resolve(mediaProjection != null)
+        promise.resolve(mediaProjection != null || resultData != null)
     }
 
     /** 首次请求屏幕捕获授权：弹系统对话框 */
@@ -69,10 +71,12 @@ class ScreenCaptureModule(private val reactContext: ReactApplicationContext) :
         try {
             val activity = reactContext.currentActivity
             if (activity == null) {
-                promise.reject("NO_ACTIVITY", "无法获取界面，请打开 APP 后重试")
+                Companion.lastError = "NO_ACTIVITY: 无法获取界面，请打开 App 后重试"
+                promise.reject("NO_ACTIVITY", Companion.lastError)
                 return
             }
-            if (mediaProjection != null) {
+            if (mediaProjection != null || resultData != null) {
+                Companion.lastError = ""
                 promise.resolve(true)
                 return
             }
@@ -80,12 +84,14 @@ class ScreenCaptureModule(private val reactContext: ReactApplicationContext) :
             pendingPromise?.let {
                 try { it.reject("SUPERSEDED", "授权请求已被新的请求取代") } catch (_: Exception) {}
             }
+            Companion.lastError = ""
             pendingPromise = promise
             val mpm = reactContext.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             val intent = mpm.createScreenCaptureIntent()
             activity.startActivityForResult(intent, REQ_CODE)
         } catch (e: Exception) {
-            promise.reject("ERROR", e.message ?: "请求授权失败")
+            Companion.lastError = "AUTH_ERROR: " + (e.message ?: "请求授权失败")
+            promise.reject("ERROR", Companion.lastError)
         }
     }
 
@@ -94,21 +100,37 @@ class ScreenCaptureModule(private val reactContext: ReactApplicationContext) :
         val p = pendingPromise ?: return
         pendingPromise = null
         if (resultCode == Activity.RESULT_OK && data != null) {
+            // 只保存授权凭证，不在这里 getMediaProjection —— 国产 ROM 上回调里创建投影常抛异常，
+            // 之前被当成「授权失败」。现在一律视为授权成功，投影延迟到 capture 时创建。
             Companion.resultCode = resultCode
             Companion.resultData = data
-            try {
-                val mpm = reactContext.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                mediaProjection = mpm.getMediaProjection(resultCode, data)
-                p.resolve(true)
-            } catch (e: Exception) {
-                p.reject("ERROR", e.message ?: "创建投影失败")
-            }
+            Companion.lastError = ""
+            p.resolve(true)
         } else {
+            Companion.lastError = if (resultCode == Activity.RESULT_CANCELED)
+                "CANCELED: 系统授权框被取消，请在弹窗点「立即开始」"
+            else "NO_DATA: 系统未返回授权数据，请重试"
             p.resolve(false)
         }
     }
 
     override fun onNewIntent(intent: Intent) {}
+
+    /** 读取最近一次授权/截屏失败的真实原因，供 UI 精确提示 */
+    @ReactMethod
+    fun getLastCaptureError(promise: Promise) {
+        promise.resolve(Companion.lastError)
+    }
+
+    /** 主动释放投影授权（设置里「重新授权」时用） */
+    @ReactMethod
+    fun release() {
+        try { mediaProjection?.stop() } catch (_: Exception) {}
+        mediaProjection = null
+        resultData = null
+        resultCode = 0
+        Companion.lastError = ""
+    }
 
     /**
      * 截取当前屏幕，返回 JPEG 的 base64 字符串。
@@ -116,24 +138,29 @@ class ScreenCaptureModule(private val reactContext: ReactApplicationContext) :
      */
     @ReactMethod
     fun capture(maxWidth: Double, quality: Double, promise: Promise) {
-        val mp = mediaProjection
-        if (mp == null) {
-            // 尝试用缓存的 resultData 恢复投影（进程未被杀但对象丢失时）
+        // 延迟创建投影：授权时只保存了 resultCode/resultData，这里才真正创建
+        var projection = mediaProjection
+        if (projection == null) {
             val data = Companion.resultData
             if (data == null) {
-                promise.reject("NO_PERMISSION", "尚未授权截屏")
+                Companion.lastError = "NO_PERMISSION: 尚未获得系统截屏授权，请点「去授权」"
+                promise.reject("NO_PERMISSION", Companion.lastError)
                 return
             }
             try {
                 val mpm = reactContext.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                mediaProjection = mpm.getMediaProjection(Companion.resultCode, data)
+                projection = mpm.getMediaProjection(Companion.resultCode, data)
+                mediaProjection = projection
+                Companion.lastError = ""
             } catch (e: Exception) {
-                promise.reject("NO_PERMISSION", "投影授权已失效，请重新授权")
+                Companion.lastError = "PROJECTION_FAIL: " + (e.message ?: "投影授权已失效，请点「去授权」重新授权")
+                promise.reject("NO_PERMISSION", Companion.lastError)
                 return
             }
         }
-        val projection = mediaProjection ?: run {
-            promise.reject("NO_PERMISSION", "投影授权已失效")
+        val mp = projection ?: run {
+            Companion.lastError = "NO_PROJECTION: 投影不可用，请点「去授权」"
+            promise.reject("NO_PERMISSION", Companion.lastError)
             return
         }
 
@@ -163,14 +190,14 @@ class ScreenCaptureModule(private val reactContext: ReactApplicationContext) :
             vd = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 // Android 14+：截屏类投影需声明 mediaProjection 前台服务类型；
                 // 这里用 FLAG_AUTO_MIRROR，授权已在前台 Activity 完成。
-                projection.createVirtualDisplay(
+                mp.createVirtualDisplay(
                     "TongxingCapture", targetW, targetH, density,
                     DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                     surface, null, null
                 )
             } else {
                 @Suppress("DEPRECATION")
-                projection.createVirtualDisplay(
+                mp.createVirtualDisplay(
                     "TongxingCapture", targetW, targetH, density,
                     DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                     surface, null, null
@@ -192,6 +219,7 @@ class ScreenCaptureModule(private val reactContext: ReactApplicationContext) :
                         // JPEG 已编码，直接 base64；quality 参数对 JPEG ImageReader 不生效，
                         // 通过缩放尺寸控制体积。
                         val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                        Companion.lastError = ""
                         resolveOnce(b64)
                     } finally {
                         image.close()
@@ -210,18 +238,10 @@ class ScreenCaptureModule(private val reactContext: ReactApplicationContext) :
             }, 1500)
 
         } catch (e: Exception) {
+            Companion.lastError = "VIRTUAL_DISPLAY_FAIL: " + (e.message ?: "创建截屏画面失败")
             releaseQuietly(vd, reader)
-            rejectOnce("ERROR", e.message ?: "截屏失败")
+            rejectOnce("ERROR", Companion.lastError)
         }
-    }
-
-    /** 主动释放投影授权（设置里「重新授权」时用） */
-    @ReactMethod
-    fun release() {
-        try { mediaProjection?.stop() } catch (_: Exception) {}
-        mediaProjection = null
-        resultData = null
-        resultCode = 0
     }
 
     private fun releaseQuietly(vd: VirtualDisplay?, reader: ImageReader?) {
