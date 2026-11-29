@@ -268,8 +268,10 @@ export default function ScreenSharePage() {
           <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
             <Ionicons name="chevron-back" size={24} color={theme.colors.text} />
           </TouchableOpacity>
-          <Text style={styles.title} onLongPress={showCrashLog}>实时截屏</Text>
-          <View style={styles.headerSpacer} />
+          <Text style={styles.title}>实时截屏</Text>
+          <TouchableOpacity onPress={showCrashLog} style={styles.diagBtn} hitSlop={{ top: 14, bottom: 14, left: 14, right: 14 }}>
+            <Text style={styles.diagBtnText}>日志</Text>
+          </TouchableOpacity>
         </View>
 
         <View style={styles.introCard}>
@@ -381,6 +383,8 @@ const styles = StyleSheet.create({
   scroll: { paddingBottom: 40 },
   header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingTop: 8, paddingBottom: 6 },
   backBtn: { padding: 6 },
+  diagBtn: { minWidth: 40, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8, paddingVertical: 6, borderRadius: 12, borderWidth: 1, borderColor: theme.colors.border || '#ddd' },
+  diagBtnText: { fontSize: 12, color: theme.colors.textSub },
   headerSpacer: { width: 36 },
   title: { flex: 1, textAlign: 'center', fontSize: theme.font.lg, fontWeight: '800', color: theme.colors.text },
   introCard: { alignItems: 'center', backgroundColor: theme.colors.card, margin: 16, marginBottom: 12, borderRadius: theme.radius.lg, padding: 22 },
