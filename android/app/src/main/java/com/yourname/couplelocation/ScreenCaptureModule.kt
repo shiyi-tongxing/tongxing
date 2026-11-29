@@ -22,6 +22,7 @@ import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
+import java.io.File
 
 /**
  * 安卓端截屏模块：MediaProjection 截取整个屏幕（含其他 App），压缩成 JPEG base64 回传 JS。
@@ -125,6 +126,24 @@ class ScreenCaptureModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun getLastCaptureError(promise: Promise) {
         promise.resolve(Companion.lastError)
+    }
+
+    /** 读取崩溃日志（若发生过闪退），供诊断；无日志返回空串 */
+    @ReactMethod
+    fun getCrashLog(promise: Promise) {
+        try {
+            val f = File(reactContext.filesDir, "crash.log")
+            if (f.exists()) promise.resolve(f.readText().take(4000))
+            else promise.resolve("")
+        } catch (e: Exception) {
+            promise.resolve("")
+        }
+    }
+
+    /** 清除崩溃日志 */
+    @ReactMethod
+    fun clearCrashLog() {
+        try { File(reactContext.filesDir, "crash.log").delete() } catch (_: Exception) {}
     }
 
     /** 主动释放投影授权（设置里「重新授权」时用） */
@@ -276,15 +295,25 @@ class ScreenCaptureModule(private val reactContext: ReactApplicationContext) :
     private fun startCaptureForegroundService(): Boolean {
         return try {
             if (ScreenCaptureService.isRunning) return true
+            ScreenCaptureService.startError = ""
             val intent = Intent(reactContext, ScreenCaptureService::class.java)
             ContextCompat.startForegroundService(reactContext, intent)
-            // 等待服务 startForeground 完成，最多 2 秒（每 20ms 轮询一次）
-            val deadline = System.currentTimeMillis() + 2000
+            // 等待服务 startForeground 完成，最多 2.5 秒（每 20ms 轮询一次）
+            val deadline = System.currentTimeMillis() + 2500
             while (!ScreenCaptureService.isRunning && System.currentTimeMillis() < deadline) {
+                // 服务明确报告启动失败 → 立即返回真实原因，不再空等
+                if (ScreenCaptureService.startError.isNotEmpty()) {
+                    Companion.lastError = ScreenCaptureService.startError
+                    return false
+                }
                 Thread.sleep(20)
             }
-            ScreenCaptureService.isRunning
-        } catch (e: Exception) {
+            if (ScreenCaptureService.isRunning) return true
+            Companion.lastError = ScreenCaptureService.startError.ifEmpty {
+                "FGS_TIMEOUT: 截屏服务未能进入前台（可能被系统限制）"
+            }
+            false
+        } catch (e: Throwable) {
             Companion.lastError = "FGS_FAIL: " + (e.message ?: "截屏前台服务启动失败")
             false
         }
