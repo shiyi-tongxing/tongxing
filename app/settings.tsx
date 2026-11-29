@@ -25,6 +25,7 @@ import {
   pickLockScreenBackground,
   removeLockScreenBackground,
   hasLockScreenBackground,
+  getLastLockScreenBgError,
 } from '@/lib/lockScreenBg';
 
 export default function SettingsScreen() {
@@ -68,7 +69,13 @@ export default function SettingsScreen() {
         setHasBg(true);
         Alert.alert('已设置', '锁屏卡片背景图已更新，锁屏或下拉通知即可看到。');
       } else {
-        Alert.alert('设置失败', '请确认已允许访问相册，且灵动岛显示开关已打开。');
+        const reason = getLastLockScreenBgError();
+        Alert.alert(
+          '设置失败',
+          reason
+            ? `原因：${reason}\n\n（可截图发我，便于定位）`
+            : '请确认已允许访问相册，且灵动岛显示开关已打开。',
+        );
       }
     } finally {
       setPickingBg(false);
