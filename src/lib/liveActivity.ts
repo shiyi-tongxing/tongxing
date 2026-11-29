@@ -188,17 +188,28 @@ export async function endLiveActivity(): Promise<void> {
  */
 export async function setLockScreenBackground(base64: string): Promise<boolean> {
   const b = getBridge();
-  if (!b?.saveBackground) return false;
+  if (!b?.saveBackground) {
+    throw new Error('此安装包不含锁屏背景图原生模块，请升级到最新版');
+  }
+  // 剥掉可能的 data URI 前缀（双保险，原生侧也做了容错）
+  let clean = (base64 || '').trim();
+  const comma = clean.indexOf(',');
+  if (clean.toLowerCase().startsWith('data:') && comma > 0) {
+    clean = clean.slice(comma + 1);
+  }
+  if (!clean) throw new Error('照片数据为空');
   try {
-    const ok = await b.saveBackground(base64);
-    if (!ok) return false;
+    const ok = await b.saveBackground(clean);
+    if (!ok) throw new Error('原生保存返回失败');
     const v = (await getLockScreenBgVersion()) + 1;
     await AsyncStorage.setItem(BG_VERSION_KEY, String(v));
     await refreshLiveActivityBackground();
     return true;
   } catch (e) {
     console.warn('[同行] 保存锁屏背景失败:', e);
-    return false;
+    // 原生 reject 的 message（如 BG_BAD_DATA / BG_NO_CONTAINER）透传给 UI
+    const msg = e instanceof Error ? e.message : String(e);
+    throw new Error(msg || '保存失败');
   }
 }
 
