@@ -917,21 +917,22 @@ export async function saveCoupleNotes(whisper: string, wishes: unknown[]): Promi
   } catch { return false; }
 }
 
-export async function getCouplePets(): Promise<{ pets: unknown[]; updated_at?: string } | null> {
+export async function getCouplePets(): Promise<{ pets: unknown[]; wallet: number; updated_at?: string } | null> {
   try {
     const { data, error } = await supabase.rpc('get_couple_pets');
     if (error || !data) return null;
-    const row = data as { pets?: unknown; updated_at?: string };
+    const row = data as { pets?: unknown; wallet?: number; updated_at?: string };
     return {
       pets: Array.isArray(row.pets) ? row.pets : [],
+      wallet: Number.isFinite(Number(row.wallet)) ? Number(row.wallet) : 0,
       updated_at: row.updated_at,
     };
   } catch { return null; }
 }
 
-export async function saveCouplePets(pets: unknown[]): Promise<boolean> {
+export async function saveCouplePets(pets: unknown[], wallet?: number): Promise<boolean> {
   try {
-    const { error } = await supabase.rpc('save_couple_pets', { p_pets: pets });
+    const { error } = await supabase.rpc('save_couple_pets', { p_pets: pets, p_wallet: wallet ?? 60 });
     if (error) { console.warn('[同行] 宠物云端同步失败:', error.message); return false; }
     return true;
   } catch { return false; }
