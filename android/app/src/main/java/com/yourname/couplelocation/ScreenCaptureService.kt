@@ -56,8 +56,10 @@ class ScreenCaptureService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // 就绪状态在 onCreate 的 startForeground 成功后已设置，这里不再无条件置 true
-        return START_NOT_STICKY
+        // 就绪状态在 onCreate 的 startForeground 成功后已设置，这里不再无条件置 true。
+        // v52：改 START_STICKY —— 服务被系统回收后自动重建，配合常驻通知保活进程，
+        // 让 MediaProjection 投影对象（存于进程内存）尽量一直存活，避免每次截屏都要重新授权。
+        return START_STICKY
     }
 
     private fun createChannel() {
@@ -79,8 +81,8 @@ class ScreenCaptureService : Service() {
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.notification_icon)
-            .setContentTitle("同行正在共享屏幕")
-            .setContentText("截图中，稍后自动结束")
+            .setContentTitle("同行截屏共享已就绪")
+            .setContentText("保持后台运行，对方请求时可自动截屏；点此打开")
             .setOngoing(true)
             .setAutoCancel(false)
             .setPriority(NotificationCompat.PRIORITY_LOW)
