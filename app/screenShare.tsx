@@ -27,6 +27,8 @@ import {
   hasCapturePermission,
   requestCapturePermission,
   getCaptureLastError,
+  getCrashLog,
+  clearCrashLog,
 } from '@/lib/nativeScreenCapture';
 
 export default function ScreenSharePage() {
@@ -80,6 +82,32 @@ export default function ScreenSharePage() {
       setAuthorizing(false);
     }
   };
+
+  // 长按标题查看崩溃日志（仅安卓，诊断闪退用）
+  const showCrashLog = useCallback(async () => {
+    if (!isAndroid) {
+      Alert.alert('提示', '崩溃日志功能仅安卓端可用');
+      return;
+    }
+    try {
+      const log = await getCrashLog();
+      if (!log || !log.trim()) {
+        Alert.alert('无崩溃记录', '没有检测到闪退日志，运行正常。');
+        return;
+      }
+      Alert.alert(
+        '崩溃日志（可截图发我）',
+        log,
+        [
+          { text: '关闭' },
+          { text: '清除日志', style: 'destructive', onPress: () => clearCrashLog() },
+        ],
+        { cancelable: true },
+      );
+    } catch {
+      Alert.alert('读取失败', '无法读取崩溃日志');
+    }
+  }, [isAndroid]);
 
   const refreshEnabled = useCallback(async () => {
     const v = await isScreenShareEnabled();
@@ -240,7 +268,7 @@ export default function ScreenSharePage() {
           <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
             <Ionicons name="chevron-back" size={24} color={theme.colors.text} />
           </TouchableOpacity>
-          <Text style={styles.title}>实时截屏</Text>
+          <Text style={styles.title} onLongPress={showCrashLog}>实时截屏</Text>
           <View style={styles.headerSpacer} />
         </View>
 
