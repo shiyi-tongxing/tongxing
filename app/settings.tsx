@@ -21,6 +21,11 @@ import { clearPartnerSession } from '@/lib/session';
 import { clearWidgetData } from '@/lib/widgetBridge';
 import { requestNotificationPermission } from '@/lib/notifications';
 import { isLiveActivityAvailable, syncLiveActivity } from '@/lib/liveActivity';
+import {
+  pickLockScreenBackground,
+  removeLockScreenBackground,
+  hasLockScreenBackground,
+} from '@/lib/lockScreenBg';
 
 export default function SettingsScreen() {
   const {
@@ -29,7 +34,54 @@ export default function SettingsScreen() {
   const [saving, setSaving] = useState(false);
   const [nameDraft, setNameDraft] = useState<string | null>(null);
   const [savingAvatar, setSavingAvatar] = useState(false);
+  const [hasBg, setHasBg] = useState(false);
+  const [pickingBg, setPickingBg] = useState(false);
   const liveActivityAvailable = isLiveActivityAvailable();
+
+  React.useEffect(() => {
+    hasLockScreenBackground().then(setHasBg).catch(() => {});
+  }, []);
+
+  const onLockScreenBg = () => {
+    Alert.alert(
+      '锁屏卡片背景图',
+      hasBg ? '当前使用自定义背景图。要更换还是恢复默认？' : '选一张照片作为锁屏位置卡片的背景，让 TA 的位置显示在你们的照片上。',
+      hasBg
+        ? [
+            { text: '取消' },
+            { text: '恢复默认', onPress: doRemoveBg },
+            { text: '更换照片', onPress: doPickBg },
+          ]
+        : [
+            { text: '取消' },
+            { text: '从相册选图', onPress: doPickBg },
+          ],
+    );
+  };
+
+  const doPickBg = async () => {
+    setPickingBg(true);
+    try {
+      const ok = await pickLockScreenBackground();
+      if (ok === null) return; // 用户取消
+      if (ok) {
+        setHasBg(true);
+        Alert.alert('已设置', '锁屏卡片背景图已更新，锁屏或下拉通知即可看到。');
+      } else {
+        Alert.alert('设置失败', '请确认已允许访问相册，且灵动岛显示开关已打开。');
+      }
+    } finally {
+      setPickingBg(false);
+    }
+  };
+
+  const doRemoveBg = async () => {
+    const ok = await removeLockScreenBackground();
+    if (ok) {
+      setHasBg(false);
+      Alert.alert('已恢复默认', '锁屏卡片已恢复为原来的深色背景。');
+    }
+  };
 
   // 需求5：头像 emoji 可选，保存到 profiles，对方能看到
   const AVATARS = ['❤️', '😊', '🥰', '😍', '🐻', '🐰', '🐱', '🐶', '🌸', '🌙', '⭐', '🍀', '🔥', '💕', '🦊', '🐼'];
@@ -118,6 +170,19 @@ export default function SettingsScreen() {
               await syncLiveActivity(v);
             }}
           />
+        )}
+
+        {liveActivityAvailable && settings.dynamicIsland && (
+          <TouchableOpacity style={styles.rowButton} onPress={onLockScreenBg} disabled={pickingBg}>
+            <Ionicons name="image-outline" size={20} color={theme.colors.orange} />
+            <View style={styles.rowButtonText}>
+              <Text style={styles.rowButtonTitle}>锁屏卡片背景图</Text>
+              <Text style={styles.rowButtonSub}>
+                {pickingBg ? '正在读取照片…' : hasBg ? '已自定义 · 点此更换或恢复默认' : '选一张照片铺在锁屏位置卡片背后'}
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
+          </TouchableOpacity>
         )}
 
         <Text style={styles.section}>位置与隐私</Text>
