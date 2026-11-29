@@ -16,12 +16,9 @@ import { theme } from '@/theme';
 import { PartnerMap } from '@/components/PartnerMap';
 import { StatusCard } from '@/components/StatusCard';
 import { DistanceCard } from '@/components/DistanceCard';
-import { MoodBar } from '@/components/MoodBar';
 import { isDemoMode } from '@/lib/demo';
 import { runDiagnose } from '@/lib/diagnose';
 import { needsKeepAliveGuide, deviceModelLabel } from '@/lib/device';
-import { getMyMood } from '@/lib/mood';
-import { MOOD_META, type MoodKind } from '@/lib/types';
 import { ensureLiveActivity } from '@/lib/liveActivity';
 import { Platform } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
@@ -37,18 +34,9 @@ export default function HomeScreen() {
   } = usePartner();
   const [enabling, setEnabling] = useState(false);
   const [diagnosing, setDiagnosing] = useState(false);
-  // 需求3：点报平安后，把心情 emoji 传给地图，让地图弹出位置图标
-  // 带 nonce，保证同一心情再次点击也能重新触发图标动画
-  const [moodPin, setMoodPin] = useState<{ emoji: string; label: string; nonce: number } | null>(null);
   // 纪念日：首页显示「在一起天数」或最近的倒计时
   const [annivSummary, setAnnivSummary] = useState<string | null>(null);
   const [annivEmoji, setAnnivEmoji] = useState('💕');
-
-  React.useEffect(() => {
-    getMyMood().then((m) => {
-      if (m.mood !== 'none') setMoodPin({ emoji: MOOD_META[m.mood].emoji, label: MOOD_META[m.mood].label, nonce: Date.now() });
-    }).catch(() => {});
-  }, []);
 
   // 根据「在一起日期 / 纪念日列表」算出首页摘要文案
   const computeAnniv = (together: string | null, list: Anniversary[]) => {
@@ -92,15 +80,6 @@ export default function HomeScreen() {
     const unsub = subscribeRemote((data) => computeAnniv(data.together, data.list));
     return () => unsub();
   }, []);
-
-  const handleMoodSent = () => {
-    // 重新读取本机心情，触发地图图标弹出（nonce 保证同一心情再次点击也刷新）
-    getMyMood().then((m) => {
-      if (m.mood !== 'none') setMoodPin({ emoji: MOOD_META[m.mood as MoodKind].emoji, label: MOOD_META[m.mood as MoodKind].label, nonce: Date.now() });
-      else setMoodPin(null);
-    }).catch(() => {});
-    void refresh();
-  };
 
   const handleDiagnose = async () => {
     setDiagnosing(true);
@@ -183,7 +162,7 @@ export default function HomeScreen() {
         ) : (
           <>
             <StatusCard snapshot={snapshot} onRefresh={refresh} />
-            <PartnerMap snapshot={snapshot} moodEmoji={moodPin} />
+            <PartnerMap snapshot={snapshot} />
             <DistanceCard snapshot={snapshot} />
 
             <TouchableOpacity style={[styles.momentsCard, styles.screenShareCard]} onPress={() => router.push('/screenShare')} activeOpacity={0.7}>
@@ -292,7 +271,7 @@ export default function HomeScreen() {
         </TouchableOpacity>
       </ScrollView>
 
-      {/* 底部固定区：三个共享功能入口 + 报平安栏，都不随页面滚动 */}
+      {/* 底部固定区：三个共享功能入口，不随页面滚动 */}
       {!!partnerId && (
         <View style={styles.bottomDock}>
           <View style={styles.extrasRow}>
@@ -309,7 +288,6 @@ export default function HomeScreen() {
               <Text style={styles.extraText}>宠物</Text>
             </TouchableOpacity>
           </View>
-          <MoodBar onSent={handleMoodSent} />
         </View>
       )}
     </SafeAreaView>
@@ -318,15 +296,15 @@ export default function HomeScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: theme.colors.bg },
-  scroll: { paddingBottom: 240 },
+  scroll: { paddingBottom: 140 },
   bottomDock: {
     position: 'absolute',
     left: 0,
     right: 0,
     bottom: 0,
     backgroundColor: theme.colors.bg,
-    paddingTop: 6,
-    paddingBottom: 10,
+    paddingTop: 10,
+    paddingBottom: 14,
     borderTopWidth: 1,
     borderTopColor: theme.colors.border,
     shadowColor: theme.colors.shadow,
@@ -344,12 +322,12 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: theme.colors.card,
     borderRadius: theme.radius.md,
-    paddingVertical: 10,
+    paddingVertical: 14,
     alignItems: 'center',
     borderWidth: 1,
     borderColor: theme.colors.border,
   },
-  extraEmoji: { fontSize: 24 },
+  extraEmoji: { fontSize: 28 },
   extraText: { fontSize: theme.font.xs, color: theme.colors.text, marginTop: 3, fontWeight: '600' },
   demoBanner: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
