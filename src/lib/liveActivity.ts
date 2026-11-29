@@ -227,3 +227,27 @@ export async function clearLockScreenBackground(): Promise<boolean> {
     return false;
   }
 }
+
+/**
+ * 锁屏卡片「透明模式」开关（v51）。
+ * 苹果不允许 Live Activity 渲染用户自定义图片（会被压成黑/灰底），
+ * 因此改为让卡片底色透明、直接透出锁屏壁纸颜色。这里只切换版本号，不存图片。
+ * 开：bgVersion 置为 >0（触发 Widget 用 .activityBackgroundTint(.clear) 透出壁纸）
+ * 关：bgVersion 置 0（恢复默认深色卡片）
+ */
+export async function setLockScreenTransparent(enabled: boolean): Promise<boolean> {
+  const b = getBridge();
+  if (!b) return false;
+  try {
+    // 清掉历史遗留的旧图片数据（透明模式不依赖图片，避免无谓占用 ContentState）
+    try { await b.clearBackground?.(); } catch {}
+    const cur = await getLockScreenBgVersion();
+    const v = enabled ? Math.max(1, cur) : 0;
+    await AsyncStorage.setItem(BG_VERSION_KEY, String(v));
+    await refreshLiveActivityBackground();
+    return true;
+  } catch (e) {
+    console.warn('[同行] 设置锁屏透明模式失败:', e);
+    return false;
+  }
+}
