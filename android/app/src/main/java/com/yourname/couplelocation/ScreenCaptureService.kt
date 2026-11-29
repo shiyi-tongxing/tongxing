@@ -16,14 +16,10 @@ import androidx.core.app.ServiceCompat
 /**
  * 媒体投影前台服务（Android 14+ 强制要求）。
  *
- * 从 Android 14 (API 34) 起，调用 MediaProjectionManager.getMediaProjection() 时，
- * App 必须有一个正在运行、且 foregroundServiceType 包含 mediaProjection 的前台服务，
- * 否则抛出 SecurityException: "Media projections require a foreground service of type
- * ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION"。
- *
- * 生命周期：截屏前 startForegroundService() 启动 → startForeground() 后把 isRunning 置 true，
- * JS 侧轮询到就绪再调用 getMediaProjection() → 截屏完成后 stopService()。
- * 服务短生命周期，不常驻，仅截屏那几秒显示一条低优先级通知。
+ * 关键修复：isRunning 只有在 startForeground 真正成功之后才置 true。
+ * 旧实现在 onStartCommand 里无条件置 true，而 onCreate 里 startForeground 的异常被吞掉——
+ * 一旦 startForeground 实际失败（通知渠道/权限/ROM 限制），服务并未真正进入前台，
+ * 系统检测到「前台服务超时未调用 startForeground」会直接杀进程，表现就是截屏瞬间闪退。
  */
 class ScreenCaptureService : Service() {
 
@@ -31,11 +27,13 @@ class ScreenCaptureService : Service() {
         const val CHANNEL_ID = "tongxing_screen_capture"
         const val NOTIF_ID = 20241129
         @Volatile var isRunning = false
+        @Volatile var startError = ""
     }
 
     override fun onCreate() {
         super.onCreate()
         createChannel()
+        startError = ""
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 ServiceCompat.startForeground(
@@ -43,14 +41,22 @@ class ScreenCaptureService : Service() {
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
                 )
             } else {
+                @Suppress("DEPRECATION")
                 startForeground(NOTIF_ID, buildNotification())
             }
-        } catch (_: Exception) {}
+            // 只有真正进入前台后才标记就绪
+            isRunning = true
+        } catch (e: Throwable) {
+            startError = "FGS_START_FAIL: " + (e.message ?: "前台服务启动失败")
+            isRunning = false
+            // 关键：startForeground 失败必须主动停掉服务，否则系统会因「前台服务未调用
+            // startForeground」而杀掉整个进程（闪退）。
+            try { stopSelf() } catch (_: Exception) {}
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        isRunning = true
-        // 不常驻：截屏结束由 ScreenCaptureModule 主动 stopService
+        // 就绪状态在 onCreate 的 startForeground 成功后已设置，这里不再无条件置 true
         return START_NOT_STICKY
     }
 
