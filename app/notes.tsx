@@ -7,26 +7,37 @@ import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { theme } from '@/theme';
 import {
-  loadNotes, setWhisper, addWish, toggleWish, removeWish,
-  syncNotesFromCloud, subscribeNotes, type NotesData,
+  loadNotes, setMyWhisper, addWish, toggleWish, removeWish,
+  syncNotesFromCloud, subscribeNotes, getIdentity, splitWhispers,
+  type NotesData,
 } from '@/lib/notes';
 
 export default function NotesScreen() {
-  const [data, setData] = useState<NotesData>({ whisper: '', wishes: [] });
-  const [whisperDraft, setWhisperDraft] = useState('');
+  const [data, setData] = useState<NotesData>({ whispers: {}, wishes: [] });
+  const [myDraft, setMyDraft] = useState('');
   const [wishDraft, setWishDraft] = useState('');
+  const [ids, setIds] = useState({ myId: '__me__', partnerId: '__partner__', partnerName: 'TA' });
 
   useEffect(() => {
     let alive = true;
-    const apply = (d: NotesData) => { if (!alive) return; setData(d); setWhisperDraft(d.whisper); };
+    void getIdentity().then((v) => { if (alive) setIds(v); }).catch(() => {});
+    const apply = (d: NotesData) => {
+      if (!alive) return;
+      setData(d);
+      const id = ids.myId;
+      const mine = d.whispers[id] || d.whispers['__me__'] || '';
+      setMyDraft(mine);
+    };
     loadNotes().then(apply).catch(() => {});
     void syncNotesFromCloud().then((d) => { if (d) apply(d); }).catch(() => {});
     const unsub = subscribeNotes(apply);
     return () => { alive = false; try { unsub(); } catch {} };
-  }, []);
+  }, [ids.myId]);
+
+  const { mine, theirs } = splitWhispers(data, ids.myId, ids.partnerId);
 
   const commitWhisper = async () => {
-    try { setData(await setWhisper(data, whisperDraft)); } catch {}
+    try { setData(await setMyWhisper(data, myDraft)); } catch {}
   };
 
   const commitWish = async () => {
@@ -48,6 +59,7 @@ export default function NotesScreen() {
   };
 
   const doneCount = data.wishes.filter((w) => w.done).length;
+  const authorIsMe = (author: string) => author === ids.myId || author === '__me__' || author === '__legacy__';
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -60,20 +72,35 @@ export default function NotesScreen() {
           <View style={styles.back} />
         </View>
 
-        <View style={styles.paperCard}>
-          <View style={styles.tape} />
-          <Text style={styles.paperLabel}>💌 悄悄话纸条</Text>
+        {/* 我的纸条 */}
+        <View style={[styles.paperCard, styles.myPaper]}>
+          <View style={[styles.tape, { backgroundColor: 'rgba(255,180,205,0.6)' }]} />
+          <Text style={styles.paperLabel}>💌 我写给 {ids.partnerName}</Text>
           <TextInput
             style={styles.paperInput}
-            value={whisperDraft}
-            onChangeText={setWhisperDraft}
-            onBlur={() => { if (whisperDraft !== data.whisper) void commitWhisper(); }}
-            placeholder="写点只属于我们两个人的话…"
+            value={myDraft}
+            onChangeText={setMyDraft}
+            onBlur={() => { if (myDraft !== mine) void commitWhisper(); }}
+            placeholder="写下只属于你们两个人的话…"
             placeholderTextColor={theme.colors.textSub}
             multiline
             textAlignVertical="top"
           />
-          <Text style={styles.paperHint}>离开输入框自动保存 · 两人共享</Text>
+          <Text style={styles.paperHint}>离开输入框自动保存 · 对方可见</Text>
+        </View>
+
+        {/* 对方的纸条 */}
+        <View style={[styles.paperCard, styles.theirPaper]}>
+          <View style={[styles.tape, { backgroundColor: 'rgba(255,210,120,0.6)' }]} />
+          <Text style={[styles.paperLabel, { color: theme.colors.orange }]}>💝 {ids.partnerName} 写给我</Text>
+          <View style={styles.theirContent}>
+            {theirs ? (
+              <Text style={styles.theirText}>{theirs}</Text>
+            ) : (
+              <Text style={styles.theirEmpty}>TA 还没写，等一等等于惊喜～</Text>
+            )}
+          </View>
+          <Text style={styles.paperHint}>TA 写的内容会实时出现在这里</Text>
         </View>
 
         <View style={styles.wishCard}>
@@ -87,7 +114,12 @@ export default function NotesScreen() {
               <TouchableOpacity onPress={() => void handleToggle(w.id)} style={styles.checkBox}>
                 {w.done && <Ionicons name="checkmark" size={16} color="#fff" />}
               </TouchableOpacity>
-              <Text style={[styles.wishText, w.done && styles.wishTextDone]}>{w.text}</Text>
+              <View style={styles.wishBody}>
+                <Text style={[styles.wishText, w.done && styles.wishTextDone]}>{w.text}</Text>
+                <Text style={[styles.wishAuthor, authorIsMe(w.author) ? styles.authorMe : styles.authorThem]}>
+                  {authorIsMe(w.author) ? '我' : ids.partnerName}的心愿
+                </Text>
+              </View>
               <TouchableOpacity onPress={() => handleRemove(w.id, w.text)} style={styles.wishDel}>
                 <Ionicons name="trash-outline" size={17} color={theme.colors.textSub} />
               </TouchableOpacity>
@@ -116,7 +148,7 @@ export default function NotesScreen() {
 
         <View style={styles.footNote}>
           <Ionicons name="information-circle-outline" size={15} color={theme.colors.textSub} />
-          <Text style={styles.footText}>悄悄话和心愿两人共享：一方写下的内容，另一方会自动同步看到。需双方已配对并联网。</Text>
+          <Text style={styles.footText}>两张纸条各自独立：你写的只有你看得到内容、对方看他写的；心愿清单两人共享，任一方添加或修改都会实时同步。</Text>
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -129,10 +161,15 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, paddingTop: 10, paddingBottom: 12 },
   back: { width: 44, alignItems: 'center' },
   title: { fontSize: theme.font.lg, fontWeight: '700', color: theme.colors.text },
-  paperCard: { backgroundColor: '#FFFDF5', marginHorizontal: 16, marginTop: 8, borderRadius: theme.radius.md, padding: 22, paddingTop: 30, borderWidth: 1, borderColor: '#F5E9C8', shadowColor: theme.colors.shadow, shadowOpacity: 1, shadowRadius: 10, elevation: 3 },
-  tape: { position: 'absolute', top: -12, left: '50%', marginLeft: -40, width: 80, height: 28, backgroundColor: 'rgba(255,180,205,0.55)', borderRadius: 4, transform: [{ rotate: '-3deg' }] },
+  paperCard: { backgroundColor: '#FFFDF5', marginHorizontal: 16, marginTop: 12, borderRadius: theme.radius.md, padding: 22, paddingTop: 30, borderWidth: 1, borderColor: '#F5E9C8', shadowColor: theme.colors.shadow, shadowOpacity: 1, shadowRadius: 10, elevation: 3 },
+  myPaper: { backgroundColor: '#FFF5F8', borderColor: '#FFD9E4' },
+  theirPaper: { backgroundColor: '#FFFCF3', borderColor: '#F5E6C0' },
+  tape: { position: 'absolute', top: -12, left: '50%', marginLeft: -40, width: 80, height: 28, borderRadius: 4, transform: [{ rotate: '-3deg' }] },
   paperLabel: { fontSize: theme.font.md, fontWeight: '700', color: theme.colors.primary, marginBottom: 12 },
-  paperInput: { fontSize: theme.font.md, color: theme.colors.text, lineHeight: 26, minHeight: 140, textAlignVertical: 'top' },
+  paperInput: { fontSize: theme.font.md, color: theme.colors.text, lineHeight: 26, minHeight: 110, textAlignVertical: 'top' },
+  theirContent: { minHeight: 80 },
+  theirText: { fontSize: theme.font.md, color: theme.colors.text, lineHeight: 26 },
+  theirEmpty: { fontSize: theme.font.sm, color: theme.colors.textSub, lineHeight: 24, fontStyle: 'italic' },
   paperHint: { fontSize: 11, color: theme.colors.textSub, marginTop: 10, textAlign: 'right' },
   wishCard: { backgroundColor: theme.colors.card, marginHorizontal: 16, marginTop: 16, borderRadius: theme.radius.md, padding: 16, borderWidth: 1, borderColor: theme.colors.border },
   wishHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
@@ -140,8 +177,12 @@ const styles = StyleSheet.create({
   wishCount: { fontSize: theme.font.xs, color: theme.colors.primary },
   wishItem: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: theme.colors.border },
   checkBox: { width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: theme.colors.primary, alignItems: 'center', justifyContent: 'center', marginRight: 10 },
-  wishText: { flex: 1, fontSize: theme.font.md, color: theme.colors.text },
+  wishBody: { flex: 1 },
+  wishText: { fontSize: theme.font.md, color: theme.colors.text },
   wishTextDone: { color: theme.colors.textSub, textDecorationLine: 'line-through' },
+  wishAuthor: { fontSize: 10, marginTop: 3 },
+  authorMe: { color: theme.colors.primary },
+  authorThem: { color: theme.colors.orange },
   wishDel: { padding: 6 },
   wishEmpty: { fontSize: theme.font.sm, color: theme.colors.textSub, textAlign: 'center', paddingVertical: 20 },
   wishAddRow: { flexDirection: 'row', gap: 8, marginTop: 14 },
