@@ -27,7 +27,6 @@ class MainApplication : Application(), ReactApplication {
               // add(MyReactNativePackage())
               add(com.yourname.couplelocation.WidgetBridgePackage())
               add(com.yourname.couplelocation.NativeLocationPackage())
-              add(com.yourname.couplelocation.AppUsagePackage())
               add(com.yourname.couplelocation.KeepAlivePackage())
               add(com.yourname.couplelocation.ScreenCapturePackage())
             }
