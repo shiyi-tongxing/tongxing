@@ -1,13 +1,14 @@
 /**
  * 全局截屏请求处理器。
  *
- * 背景：原实现只在「实时截屏」页面挂载时才监听请求，对方若停在别的页面，
- * 请求就收不到 → 发起方一直转圈。本 hook 挂在 App 根部（PartnerProvider 内），
- * 只要 App 处于前台（任意页面），收到请求就自动截屏回传；并在切回前台时
- * 主动拉一次 pending 请求，覆盖 iOS 免费侧载后台 Realtime 断连的情况。
+ * v53 架构分流：
+ *  - 安卓：截屏回传已下沉到原生常驻服务 ScreenCaptureService（自己轮询云端 + 截屏 + 上传）。
+ *    本 hook 在安卓端【只负责把配置/登录凭证/开关同步给原生】，不再自己截屏，
+ *    避免 JS 层与原生层双重处理同一请求。这样即使 App 被冻结/杀进程，原生服务仍能自动回传。
+ *  - iOS：无此原生服务，保留原有 JS 层监听 + 截屏逻辑（iOS 只能截本 App 画面）。
  */
-import { useEffect, useRef } from 'react';
-import { AppState } from 'react-native';
+import { useCallback, useEffect, useRef } from 'react';
+import { AppState, Platform } from 'react-native';
 import { usePartner } from './usePartner';
 import {
   initScreenShare,
@@ -18,6 +19,21 @@ import {
   respondDecline,
   type ScreenShareRequest,
 } from '@/lib/screenShare';
+import {
+  syncNativeConfig,
+  kickNativePolling,
+  getNativeTokens,
+} from '@/lib/nativeScreenCapture';
+import {
+  getAuthTokens,
+  getMyUserId,
+  applyNativeTokens,
+  SUPABASE_URL,
+  SUPABASE_ANON_KEY,
+} from '@/lib/supabase';
+import { getPartnerMeta } from '@/lib/session';
+
+const IS_ANDROID = Platform.OS === 'android';
 
 export function useScreenShareGlobal() {
   const { partnerId } = usePartner();
@@ -25,21 +41,47 @@ export function useScreenShareGlobal() {
   const partnerIdRef = useRef<string | null>(partnerId);
   partnerIdRef.current = partnerId;
 
+  /** 把当前会话配置同步给原生常驻服务（安卓专用） */
+  const syncToNative = useCallback(async () => {
+    if (!IS_ANDROID) return;
+    try {
+      // 1) 先读原生在后台续期过的最新凭证，注入回 JS session，消除 token 竞态
+      const nativeTokens = await getNativeTokens();
+      if (nativeTokens?.accessToken && nativeTokens?.refreshToken) {
+        await applyNativeTokens(nativeTokens.accessToken, nativeTokens.refreshToken);
+      }
+      // 2) 再取统一后的凭证同步给原生（此时 JS 与原生已是同一份）
+      const tokens = await getAuthTokens();
+      const myId = await getMyUserId();
+      if (!tokens || !myId || !partnerIdRef.current) return; // 未登录/未配对，不同步
+      const { name } = await getPartnerMeta();
+      const enabled = await isScreenShareEnabled().catch(() => false);
+      syncNativeConfig({
+        url: SUPABASE_URL,
+        anonKey: SUPABASE_ANON_KEY,
+        accessToken: tokens.accessToken,
+        refreshToken: tokens.refreshToken,
+        myUserId: myId,
+        partnerId: partnerIdRef.current,
+        enabled,
+        partnerName: name || 'TA',
+      });
+      kickNativePolling();
+    } catch {}
+  }, []);
+
   useEffect(() => {
     let mounted = true;
     let offReq: (() => void) | null = null;
     let appStateSub: { remove: () => void } | null = null;
 
-    // 处理单条请求：已开启自动共享 + 请求方是我伴侣 才截屏回传
+    // iOS 专用：处理单条请求（安卓交给原生服务，不走这里）
     const handle = async (req: ScreenShareRequest) => {
+      if (IS_ANDROID) return; // 安卓由原生服务接管，避免双重截屏
       if (!mounted || req.status !== 'pending') return;
       if (handledRef.current.has(req.id)) return;
 
-      // 关键修复：不要在数据未就绪时把请求标记为已处理并静默丢弃。
-      // 冷启动时 partnerId 可能还没加载出来，此时若先 add 再 return，这条请求永远不会被处理，
-      // 请求方只能干等到超时。改为：只在真正开始处理时才标记。
       if (!partnerIdRef.current) {
-        // 伴侣 ID 尚未就绪：短暂延迟后重试（最多约 6 秒），仍拿不到再明确拒绝。
         const retry = async (attempt: number): Promise<void> => {
           if (!mounted) return;
           if (partnerIdRef.current) { void handle(req); return; }
@@ -55,39 +97,41 @@ export function useScreenShareGlobal() {
         void retry(0);
         return;
       }
-      // 只处理发给「我」且对方是我伴侣的请求
       if (req.requester_id !== partnerIdRef.current) return;
-
-      // 到这里才标记，确保后续重复事件/pending 拉取不会重复处理
       if (handledRef.current.has(req.id)) return;
       handledRef.current.add(req.id);
 
       const enabled = await isScreenShareEnabled().catch(() => false);
       if (!enabled) {
-        // 开关关闭：明确回执拒绝，避免请求方一直转圈
         await respondDecline(req.id);
         return;
       }
       await captureAndSend(req);
     };
 
-    // 切回前台主动拉 pending 请求（覆盖后台 Realtime 断连）
+    // 切回前台主动拉 pending 请求（仅 iOS；安卓由原生服务常驻处理）
     const pullPending = () => {
-      if (AppState.currentState !== 'active') return;
+      if (IS_ANDROID || AppState.currentState !== 'active') return;
       void fetchMyPendingRequests()
         .then((rows) => { rows.forEach((r) => { void handle(r); }); })
         .catch(() => {});
     };
 
-    // 先等 initScreenShare 设好 currentUserIdCache，再建立订阅/查询，避免竞态拿不到 me
     void initScreenShare().then(() => {
       if (!mounted) return;
-      // 1) Realtime 实时监听
-      offReq = onScreenRequest((req) => { void handle(req); });
-      // 2) 首次进入 + 切回前台主动拉 pending
-      pullPending();
+      // 安卓：把配置/凭证同步给原生服务，并监听切前台刷新（token 可能已轮换）
+      if (IS_ANDROID) {
+        void syncToNative();
+      } else {
+        // iOS：Realtime 实时监听 + 切前台主动拉
+        offReq = onScreenRequest((req) => { void handle(req); });
+        pullPending();
+      }
       appStateSub = AppState.addEventListener('change', (state) => {
-        if (state === 'active') pullPending();
+        if (state === 'active') {
+          pullPending();
+          if (IS_ANDROID) void syncToNative();
+        }
       });
     }).catch(() => {});
 
@@ -96,5 +140,10 @@ export function useScreenShareGlobal() {
       offReq?.();
       appStateSub?.remove();
     };
-  }, []);
+  }, [syncToNative]);
+
+  // 伴侣信息加载完成后再同步一次（首次渲染时 partnerId 可能还没就绪）
+  useEffect(() => {
+    if (IS_ANDROID && partnerId) void syncToNative();
+  }, [partnerId, syncToNative]);
 }
