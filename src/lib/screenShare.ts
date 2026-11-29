@@ -101,7 +101,12 @@ export async function captureAndSend(req: ScreenShareRequest): Promise<{ ok: boo
 
     let granted = await withTimeout(hasCapturePermission(), 8000, '检查截屏权限');
     if (!granted) {
-      // 首次截屏会弹系统授权框，用户若没点确认会永久挂起 → 加超时兜底
+      if (Platform.OS === 'android') {
+        // 安卓 MediaProjection 授权必须在前台由用户主动点击触发；后台自动弹的系统框用户看不见，
+        // 点不到就会一直超时。这里不再自动弹窗，直接回执明确引导去截屏页点「去授权」。
+        return fail('安卓截屏授权已失效（App 重启或进程被清理），请打开「实时截屏」页点「去授权」，在系统弹窗点「立即开始」');
+      }
+      // iOS ReplayKit 截本 App 画面，前台请求时可直接授权 → 保留自动授权 + 超时兜底
       granted = await withTimeout(requestCapturePermission(), PERMISSION_TIMEOUT_MS, '截屏授权');
     }
     if (!granted) return fail('截屏授权被拒绝或未确认，请在弹窗点「立即开始」');
