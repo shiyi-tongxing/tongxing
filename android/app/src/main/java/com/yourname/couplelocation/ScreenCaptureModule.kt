@@ -76,6 +76,10 @@ class ScreenCaptureModule(private val reactContext: ReactApplicationContext) :
                 promise.resolve(true)
                 return
             }
+            // 若上一次授权请求还挂着（JS 侧已超时放弃），先把它清掉，避免结果错乱
+            pendingPromise?.let {
+                try { it.reject("SUPERSEDED", "授权请求已被新的请求取代") } catch (_: Exception) {}
+            }
             pendingPromise = promise
             val mpm = reactContext.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             val intent = mpm.createScreenCaptureIntent()
