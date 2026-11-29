@@ -18,6 +18,8 @@ struct IslandAttributes: ActivityAttributes {
         // 更新时间文案
         var timeText: String
         var isLive: Bool
+        // 自定义背景图版本号：图片变更后 +1，强制 Widget 重绘并从共享容器重新读图
+        var bgVersion: Int
     }
 
     // 稳定标识（用于区分活动，无实际展示用途）
