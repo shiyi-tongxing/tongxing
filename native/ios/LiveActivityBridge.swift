@@ -69,9 +69,49 @@ class LiveActivityBridge: NSObject {
     }
   }
 
+  /// 锁屏卡片自定义背景图：把 base64 JPEG 写入 App Group 共享容器，
+  /// 锁屏 Widget 从同一容器读取并铺在实时活动卡片底层。
+  @objc func saveBackground(_ base64: String,
+                            resolver resolve: @escaping RCTPromiseResolveBlock,
+                            rejecter reject: @escaping RCTPromiseRejectBlock) {
+    let group = "group.com.yourname.couplelocation"
+    guard let container = FileManager.default.containerURL(
+      forSecurityApplicationGroupIdentifier: group
+    ) else {
+      reject("BG_NO_CONTAINER", "无法访问共享存储", nil)
+      return
+    }
+    guard let data = Data(base64Encoded: base64) else {
+      reject("BG_BAD_DATA", "图片数据无效", nil)
+      return
+    }
+    let file = container.appendingPathComponent("lockscreen_bg.jpg")
+    do {
+      try data.write(to: file, options: .atomic)
+      resolve(true)
+    } catch {
+      reject("BG_WRITE_FAIL", error.localizedDescription, error)
+    }
+  }
+
+  /// 清除自定义背景图，恢复系统默认深色卡片
+  @objc func clearBackground(_ resolve: @escaping RCTPromiseResolveBlock,
+                             rejecter reject: @escaping RCTPromiseRejectBlock) {
+    let group = "group.com.yourname.couplelocation"
+    guard let container = FileManager.default.containerURL(
+      forSecurityApplicationGroupIdentifier: group
+    ) else {
+      resolve(false)
+      return
+    }
+    let file = container.appendingPathComponent("lockscreen_bg.jpg")
+    try? FileManager.default.removeItem(at: file)
+    resolve(true)
+  }
+
   /// 结束所有灵动岛活动
   @objc func end(_ resolve: @escaping RCTPromiseResolveBlock,
-                 rejecter reject: @escaping RCTPromiseRejectBlock) {
+                  rejecter reject: @escaping RCTPromiseRejectBlock) {
     guard #available(iOS 16.1, *) else {
       resolve(true)
       return
@@ -96,6 +136,7 @@ class LiveActivityBridge: NSObject {
     let battery = (obj["batteryText"] as? String) ?? ""
     let time = (obj["timeText"] as? String) ?? ""
     let live = (obj["isLive"] as? Bool) ?? true
+    let bgVersion = (obj["bgVersion"] as? Int) ?? 0
 
     return IslandAttributes.ContentState(
       partnerName: name,
@@ -107,7 +148,8 @@ class LiveActivityBridge: NSObject {
       moodText: moodText,
       batteryText: battery,
       timeText: time,
-      isLive: live
+      isLive: live,
+      bgVersion: bgVersion
     )
   }
 }
