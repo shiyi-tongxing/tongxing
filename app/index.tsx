@@ -292,9 +292,23 @@ export default function HomeScreen() {
         </TouchableOpacity>
       </ScrollView>
 
-      {/* 需求2：报平安栏固定在屏幕底部，不随页面上下滚动 */}
+      {/* 底部固定区：三个共享功能入口 + 报平安栏，都不随页面滚动 */}
       {!!partnerId && (
-        <View style={styles.moodDock}>
+        <View style={styles.bottomDock}>
+          <View style={styles.extrasRow}>
+            <TouchableOpacity style={styles.extraBtn} onPress={() => router.push('/dailyLog')} activeOpacity={0.7}>
+              <Text style={styles.extraEmoji}>🌸</Text>
+              <Text style={styles.extraText}>今日记录</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.extraBtn} onPress={() => router.push('/notes')} activeOpacity={0.7}>
+              <Text style={styles.extraEmoji}>💌</Text>
+              <Text style={styles.extraText}>悄悄话</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.extraBtn} onPress={() => router.push('/pets')} activeOpacity={0.7}>
+              <Text style={styles.extraEmoji}>🐶</Text>
+              <Text style={styles.extraText}>宠物</Text>
+            </TouchableOpacity>
+          </View>
           <MoodBar onSent={handleMoodSent} />
         </View>
       )}
@@ -304,14 +318,14 @@ export default function HomeScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: theme.colors.bg },
-  scroll: { paddingBottom: 160 },
-  moodDock: {
+  scroll: { paddingBottom: 240 },
+  bottomDock: {
     position: 'absolute',
     left: 0,
     right: 0,
     bottom: 0,
     backgroundColor: theme.colors.bg,
-    paddingTop: 8,
+    paddingTop: 6,
     paddingBottom: 10,
     borderTopWidth: 1,
     borderTopColor: theme.colors.border,
@@ -320,6 +334,23 @@ const styles = StyleSheet.create({
     shadowRadius: 10,
     elevation: 10,
   },
+  extrasRow: {
+    flexDirection: 'row',
+    marginHorizontal: 16,
+    marginBottom: 8,
+    gap: 8,
+  },
+  extraBtn: {
+    flex: 1,
+    backgroundColor: theme.colors.card,
+    borderRadius: theme.radius.md,
+    paddingVertical: 10,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
+  extraEmoji: { fontSize: 24 },
+  extraText: { fontSize: theme.font.xs, color: theme.colors.text, marginTop: 3, fontWeight: '600' },
   demoBanner: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
     backgroundColor: '#FFF6E8', marginHorizontal: 16, marginTop: 10,
