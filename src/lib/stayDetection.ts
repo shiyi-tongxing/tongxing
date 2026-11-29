@@ -129,10 +129,10 @@ export async function processLocationSample(sample: LocationSample): Promise<Sta
   return currentStay;
 }
 
-// 避免循环依赖：延迟取当前用户 ID
+// 避免循环依赖：延迟取当前用户 ID（用本地 session，稳定）
 async function currentUserId(): Promise<string> {
-  const { getMyUserId } = await import('./supabase');
-  return (await getMyUserId()) ?? '';
+  const { ensureSignedIn } = await import('./supabase');
+  return await ensureSignedIn();
 }
 
 /** 实时计算当前已停留秒数（即使还没同步到数据库也能显示） */
