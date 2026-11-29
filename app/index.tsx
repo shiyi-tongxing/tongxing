@@ -186,6 +186,17 @@ export default function HomeScreen() {
             <PartnerMap snapshot={snapshot} moodEmoji={moodPin} />
             <DistanceCard snapshot={snapshot} />
 
+            <TouchableOpacity style={[styles.momentsCard, styles.screenShareCard]} onPress={() => router.push('/screenShare')} activeOpacity={0.7}>
+              <View style={styles.momentsIcon}>
+                <Ionicons name="camera-outline" size={22} color={theme.colors.orange} />
+              </View>
+              <View style={styles.momentsText}>
+                <Text style={styles.momentsTitle}>实时截屏</Text>
+                <Text style={styles.momentsSub}>请求对方屏幕截图 · 安卓整屏 / iPhone 本 App 界面</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
+            </TouchableOpacity>
+
             <View style={styles.quickRow}>
               <TouchableOpacity style={styles.quickCard} onPress={() => router.push('/stays')}>
                 <Ionicons name="time-outline" size={22} color={theme.colors.primary} />
@@ -223,17 +234,6 @@ export default function HomeScreen() {
               <View style={styles.momentsText}>
                 <Text style={styles.momentsTitle}>纪念日 · 倒计时</Text>
                 <Text style={styles.momentsSub}>{annivSummary ?? '记录在一起的天数和每个重要日子'}</Text>
-              </View>
-              <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
-            </TouchableOpacity>
-
-            <TouchableOpacity style={styles.momentsCard} onPress={() => router.push('/screenShare')}>
-              <View style={styles.momentsIcon}>
-                <Ionicons name="camera-outline" size={22} color={theme.colors.orange} />
-              </View>
-              <View style={styles.momentsText}>
-                <Text style={styles.momentsTitle}>实时截屏</Text>
-                <Text style={styles.momentsSub}>请求对方屏幕截图 · 安卓整屏 / iPhone 本 App 界面</Text>
               </View>
               <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
             </TouchableOpacity>
@@ -406,6 +406,12 @@ const styles = StyleSheet.create({
     padding: 14,
     marginHorizontal: 16,
     marginTop: 12,
+  },
+  screenShareCard: {
+    paddingVertical: 18,
+    minHeight: 72,
+    borderWidth: 1,
+    borderColor: theme.colors.orange,
   },
   momentsIcon: {
     width: 40, height: 40, borderRadius: 20,
