@@ -1,6 +1,7 @@
 import ActivityKit
 import WidgetKit
 import SwiftUI
+import UIKit
 
 /// 同行 App 的灵动岛 / 锁屏实时活动入口。
 @main
@@ -14,24 +15,23 @@ struct TongxingIslandLiveActivity: Widget {
     private let pink = Color(red: 1.0, green: 0.36, blue: 0.54)   // #FF5C8A
     private let dark = Color(red: 0.12, green: 0.10, blue: 0.13)
 
-    /// 从 App Group 共享容器读取用户自定义的锁屏背景图
-    private static func loadBackgroundImage() -> UIImage? {
-        guard let container = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: "group.com.yourname.couplelocation"
-        ) else { return nil }
-        let file = container.appendingPathComponent("lockscreen_bg.jpg")
-        guard let data = try? Data(contentsOf: file) else { return nil }
+    /// 从 ContentState 读取用户自定义的锁屏背景图。
+    /// 免费 Apple ID 侧载时 App Group 不生效，改由主 App 把压缩后的图片
+    /// 随 Live Activity 的 ContentState.bgBase64 直接传过来（系统通道）。
+    private static func decodeBackground(_ base64: String) -> UIImage? {
+        guard !base64.isEmpty,
+              let data = Data(base64Encoded: base64, options: .ignoreUnknownCharacters) else { return nil }
         return UIImage(data: data)
     }
 
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: IslandAttributes.self) { context in
             // MARK: 锁屏 / 通知横幅视图
-            // 自定义背景图：从 App Group 共享容器读取 lockscreen_bg.jpg。
-            // bgVersion 变更会触发 Widget 重绘，从而读到新图。
+            // 自定义背景图：从 ContentState.bgBase64 解码（主 App 随实时活动直接传来）。
+            // bgVersion 变更会触发 Widget 重绘，从而拿到新图。
             ZStack(alignment: .leading) {
                 // 自定义背景图 + 渐变遮罩（保证白色文字可读）。bgVersion>0 表示用户已设置背景图。
-                if context.state.bgVersion > 0, let bg = Self.loadBackgroundImage() {
+                if context.state.bgVersion > 0, let bg = Self.decodeBackground(context.state.bgBase64) {
                     Image(uiImage: bg)
                         .resizable()
                         .scaledToFill()
