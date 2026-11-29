@@ -26,6 +26,7 @@ import {
   isCaptureAvailable,
   hasCapturePermission,
   requestCapturePermission,
+  getCaptureLastError,
 } from '@/lib/nativeScreenCapture';
 
 export default function ScreenSharePage() {
@@ -59,11 +60,19 @@ export default function ScreenSharePage() {
     setAuthorizing(true);
     try {
       const ok = await requestCapturePermission();
-      setCapGranted(ok);
-      if (ok) {
+      // 授权成功后立刻复验一次（国产 ROM 上系统返回 OK 但投影可能创建失败）
+      const granted = ok ? await hasCapturePermission() : false;
+      setCapGranted(granted);
+      if (granted) {
         Alert.alert('授权成功', '截屏已授权，之后对方请求时会自动截一张发过去。');
       } else {
-        Alert.alert('未获得授权', '请在弹出的系统对话框里点「立即开始」（不是 App 里的开关）。');
+        const real = await getCaptureLastError();
+        Alert.alert(
+          '未获得授权',
+          real
+            ? `真实原因：${real}\n\n请在系统弹窗点「立即开始」（不是 App 里的开关）。`
+            : '请在弹出的系统对话框里点「立即开始」（不是 App 里的开关）。',
+        );
       }
     } catch (e) {
       Alert.alert('授权失败', e instanceof Error ? e.message : String(e));
