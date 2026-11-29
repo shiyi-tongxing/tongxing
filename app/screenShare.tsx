@@ -30,6 +30,7 @@ import {
   getCaptureLastError,
   getCrashLog,
   clearCrashLog,
+  warmUpCapture,
 } from '@/lib/nativeScreenCapture';
 
 export default function ScreenSharePage() {
@@ -54,6 +55,8 @@ export default function ScreenSharePage() {
     if (Platform.OS !== 'android') return;
     try {
       setCapAvailable(await isCaptureAvailable());
+      // v52：进入页面先预热常驻服务与投影，让进程存活期间免授权
+      await warmUpCapture();
       setCapGranted(await hasCapturePermission());
     } catch {}
   }, []);
