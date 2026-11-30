@@ -283,10 +283,6 @@ export default function HomeScreen() {
               <Text style={styles.extraEmoji}>💌</Text>
               <Text style={styles.extraText}>悄悄话</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.extraBtn} onPress={() => router.push('/pets')} activeOpacity={0.7}>
-              <Text style={styles.extraEmoji}>🐶</Text>
-              <Text style={styles.extraText}>宠物</Text>
-            </TouchableOpacity>
           </View>
         </View>
       )}
