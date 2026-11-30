@@ -31,7 +31,6 @@ function AppShell() {
         <Stack.Screen name="screenShare" />
         <Stack.Screen name="dailyLog" />
         <Stack.Screen name="notes" />
-        <Stack.Screen name="pets" />
       </Stack>
     </>
   );
