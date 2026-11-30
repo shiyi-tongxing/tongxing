@@ -917,38 +917,16 @@ export async function saveCoupleNotes(whisper: string, wishes: unknown[]): Promi
   } catch { return false; }
 }
 
-export async function getCouplePets(): Promise<{ pets: unknown; wallet: number; updated_at?: string } | null> {
-  try {
-    const { data, error } = await supabase.rpc('get_couple_pets');
-    if (error || !data) return null;
-    const row = data as { pets?: unknown; wallet?: number; updated_at?: string };
-    return {
-      // pets 现在是包裹对象 { pets: Pet[], owned: string[] }，也兼容旧版纯数组
-      pets: row.pets ?? [],
-      wallet: Number.isFinite(Number(row.wallet)) ? Number(row.wallet) : 0,
-      updated_at: row.updated_at,
-    };
-  } catch { return null; }
-}
-
-export async function saveCouplePets(payload: unknown, wallet?: number): Promise<boolean> {
-  try {
-    const { error } = await supabase.rpc('save_couple_pets', { p_pets: payload, p_wallet: wallet ?? 60 });
-    if (error) { console.warn('[同行] 宠物云端同步失败:', error.message); return false; }
-    return true;
-  } catch { return false; }
-}
-
 /**
- * 订阅三张共享表的变化：任一方改动，另一方立即收到回调。
+ * 订阅共享表的变化：任一方改动，另一方立即收到回调。
  * RLS 保证只会收到「我或伴侣」那一行，因此无需 filter。
  */
-export function subscribeCoupleExtras(onChange: (table: 'daily_log' | 'notes' | 'pets') => void): () => void {
+export function subscribeCoupleExtras(onChange: (table: 'daily_log' | 'notes') => void): () => void {
   const topic = `couple-extras-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   let channel: ReturnType<typeof supabase.channel> | null = null;
   try {
     channel = supabase.channel(topic);
-    const mk = (table: 'couple_daily_log' | 'couple_notes' | 'couple_pets', key: 'daily_log' | 'notes' | 'pets') =>
+    const mk = (table: 'couple_daily_log' | 'couple_notes', key: 'daily_log' | 'notes') =>
       (payload: RealtimePostgresChangesPayload<Record<string, unknown>>) => {
         try {
           const row = payload.new as Record<string, unknown> | null;
@@ -957,7 +935,6 @@ export function subscribeCoupleExtras(onChange: (table: 'daily_log' | 'notes' | 
       };
     channel.on('postgres_changes', { event: '*', schema: 'public', table: 'couple_daily_log' }, mk('couple_daily_log', 'daily_log'));
     channel.on('postgres_changes', { event: '*', schema: 'public', table: 'couple_notes' }, mk('couple_notes', 'notes'));
-    channel.on('postgres_changes', { event: '*', schema: 'public', table: 'couple_pets' }, mk('couple_pets', 'pets'));
     channel.subscribe();
   } catch (e) {
     console.warn('[同行] 订阅共享功能失败:', e);
