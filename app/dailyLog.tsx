@@ -71,7 +71,7 @@ export default function DailyLogScreen() {
       setCycleDraft({ cycleDays: String(d.settings.cycleDays), periodDays: String(d.settings.periodDays) });
     };
     loadDailyLog().then(apply).catch(() => {});
-    void syncDailyLogFromCloud().then((d) => { if (d) apply(d); }).catch(() => {});
+    void syncDailyLogFromCloud(true).then((d) => { if (d) apply(d); }).catch(() => {});
     const unsub = subscribeDailyLog(apply);
     return () => { alive = false; try { unsub(); } catch {} };
   }, [selected]);
