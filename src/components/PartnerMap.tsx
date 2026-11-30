@@ -111,7 +111,7 @@ export function PartnerMap({ snapshot, moodEmoji }: Props) {
       <WebView
         key={mapKey}
         ref={webRef}
-        source={{ html }}
+        source={{ html, baseUrl: 'https://vrxpmzashzvuzhbizqph.supabase.co/' }}
         style={StyleSheet.absoluteFill}
         originWhitelist={['*']}
         javaScriptEnabled
