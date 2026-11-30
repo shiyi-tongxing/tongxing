@@ -101,10 +101,16 @@ export function getEntry(data: DailyLogData, date: string): DayEntry {
   };
 }
 
+// 竞态保护：本地刚写入后的短时间内，忽略 realtime 回传的云端覆盖，
+// 避免「写完 → realtime 拉到尚未落库的旧数据 → 把新记录冲掉」。
+let lastLocalWriteAt = 0;
+
 export async function saveDailyLog(data: DailyLogData): Promise<void> {
   const clean = sanitize(data);
+  lastLocalWriteAt = Date.now();
   await AsyncStorage.setItem(KEY, JSON.stringify(clean));
-  void saveCoupleDailyLog(clean as unknown as Record<string, unknown>);
+  // 等待云端写入完成（而非 fire-and-forget），让 realtime 推送的是最新内容
+  try { await saveCoupleDailyLog(clean as unknown as Record<string, unknown>); } catch {}
 }
 
 export async function updateDay(data: DailyLogData, date: string, patch: Partial<DayEntry>): Promise<DailyLogData> {
@@ -122,10 +128,17 @@ export async function updateCycle(data: DailyLogData, settings: CycleSettings): 
   return next;
 }
 
-export async function syncDailyLogFromCloud(): Promise<DailyLogData | null> {
+export async function syncDailyLogFromCloud(force = false): Promise<DailyLogData | null> {
+  // 本地刚写入 2 秒内跳过云端覆盖，避免竞态把新记录冲掉。
+  // 但 App 首次进入的主动同步不受此限制（由调用方传 force=true）。
+  if (!force && Date.now() - lastLocalWriteAt < 2000) return null;
   const remote = await getCoupleDailyLog();
   if (!remote) return null;
-  const clean = sanitize(remote);
+  // 云端返回 { data:{days,settings}, updated_at }，真正的记录在 remote.data 里。
+  // 之前误传整个 remote 给 sanitize，导致读不到 days/settings → 拉回来变空数据，
+  // realtime 订阅触发后把本地刚存的新记录覆盖掉（用户看到「几秒就没了」）。
+  const payload = (remote.data && typeof remote.data === 'object') ? remote.data : remote;
+  const clean = sanitize(payload);
   await AsyncStorage.setItem(KEY, JSON.stringify(clean));
   return clean;
 }
