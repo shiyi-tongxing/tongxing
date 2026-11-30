@@ -26,7 +26,11 @@
         "NSLocationAlwaysAndWhenInUseUsageDescription": "同行需要在后台持续获取您的位置，以便让伴侣实时看到您的位置与停留地点。",
         "NSLocationWhenInUseUsageDescription": "同行需要您的位置来实现实时位置共享与停留时间统计。",
         "NSPhotoLibraryUsageDescription": "同行需要访问您的相册，让您挑选一张照片作为锁屏位置卡片的背景。",
-        "NSSupportsLiveActivities": true
+        "NSSupportsLiveActivities": true,
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": false,
+          "NSAllowsArbitraryLoadsInWebContent": true
+        }
       },
       "entitlements": {
         "com.apple.security.application-groups": [
