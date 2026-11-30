@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { StyleSheet, View, TouchableOpacity, Text } from 'react-native';
+import { StyleSheet, View, TouchableOpacity, Text, ActivityIndicator } from 'react-native';
 import { WebView } from 'react-native-webview';
 import { Ionicons } from '@expo/vector-icons';
 import { theme } from '@/theme';
@@ -21,11 +21,15 @@ const DEFAULT_ZOOM = 15;
 /**
  * 地图组件：WebView 内联 Leaflet + 高德瓦片。
  * 不依赖 Google Play 服务（GMS），国内安卓机（华为/小米等）可正常显示；iOS 同样适用。
- * Leaflet 资源已内联，无额外网络依赖；瓦片走高德公开瓦片服务（免 key）。
  *
- * v29 修复 iOS 偶发白屏：
- *  - WebView 加载完成后探测瓦片是否真正渲染，未渲染则自动重建（最多 2 次）。
- *  - 用 key 强制重建 WKWebView，绕开偶发的内联脚本未执行问题。
+ * v59 关键修复（iOS 白屏）：
+ *  旧版把 150KB 的 Leaflet JS 直接内联进 HTML，整个 loadHTMLString 字符串约 162KB。
+ *  iOS WKWebView 加载这种超大内联 HTML 时脚本偶发/持续不执行，导致地图完全白屏
+ *  （连不依赖瓦片的 marker 都没有）。
+ *  v59 改为：HTML 只保留 CSS + 初始化脚本（约 16KB），Leaflet JS 走 WKWebView 专用
+ *  注入通道 injectedJavaScriptBeforeContentLoaded，并在 onLoadEnd 二次兜底注入；
+ *  初始化脚本轮询等待 window.L 就绪后再建图，彻底摆脱大字符串加载限制。
+ *  同时增加 maperror 诊断回传与自动重建。
  */
 export function PartnerMap({ snapshot, moodEmoji }: Props) {
   const webRef = useRef<WebView>(null);
@@ -40,10 +44,12 @@ export function PartnerMap({ snapshot, moodEmoji }: Props) {
   );
   const emoji = snapshot?.avatarEmoji ?? '📍';
 
-  // WebView 重建计数：瓦片未渲染时自增，强制挂载全新 WKWebView
+  // WebView 重建计数：地图未就绪时自增，强制挂载全新 WKWebView
   const [mapKey, setMapKey] = useState(0);
   const reloadAttempts = useRef(0);
   const everRendered = useRef(false);
+  // 渲染状态：用于原生层兜底提示（地图始终出不来时不再只显示纯白）
+  const [renderState, setRenderState] = useState<'loading' | 'ready' | 'failed'>('loading');
 
   // mapKey 变化（白屏重建）或跨国（切换瓦片源）时重建 HTML
   const html = useMemo(
@@ -51,9 +57,11 @@ export function PartnerMap({ snapshot, moodEmoji }: Props) {
     [mapKey, isAbroad], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
-  // 位置更新时，增量刷新 marker 与视野（不重建 WebView）
+  // 位置更新时，增量刷新 marker 与视野（不重建 WebView）。
+  // 同时写入 window.__target，确保初始化脚本晚于本 effect 执行时也能定位到最新位置。
   React.useEffect(() => {
-    const js = `window.__updatePartner && window.__updatePartner(${glat}, ${glng}, ${JSON.stringify(emoji)});`;
+    const js = `try{window.__target=[${glat},${glng},${JSON.stringify(emoji)}];}catch(e){}` +
+      `window.__updatePartner && window.__updatePartner(${glat}, ${glng}, ${JSON.stringify(emoji)});`;
     webRef.current?.injectJavaScript(js);
   }, [glat, glng, emoji]);
 
@@ -71,40 +79,59 @@ export function PartnerMap({ snapshot, moodEmoji }: Props) {
     );
   };
 
-  // 瓦片渲染检测：注入脚本读取 Leaflet 已加载的瓦片数量，回传原生。
-  // 若为 0（白屏），自动重建 WebView；已成功渲染过则不再干预后续偶发抖动。
-  const checkRendered = () => {
-    webRef.current?.injectJavaScript(`
-      (function(){
-        try {
-          var tiles = document.querySelectorAll('img.leaflet-tile-loaded').length;
-          window.ReactNativeWebView && window.ReactNativeWebView.postMessage(
-            JSON.stringify({ type:'tilecheck', loaded: tiles })
-          );
-        } catch(e) {
-          window.ReactNativeWebView && window.ReactNativeWebView.postMessage(
-            JSON.stringify({ type:'tilecheck', loaded: 0 })
-          );
-        }
-      })();
-    `);
-  };
-
+  // 地图内部诊断（maperror）与瓦片渲染检测（tilecheck）统一入口。
   const onMessage = (event: { nativeEvent: { data: string } }) => {
-    let msg: { type?: string; loaded?: number } = {};
+    let msg: { type?: string; loaded?: number; msg?: string } = {};
     try { msg = JSON.parse(event.nativeEvent.data); } catch { return; }
+
+    if (msg.type === 'maperror') {
+      console.warn('[同行] 地图内部错误:', msg.msg);
+      // 尚未成功渲染过且重试未超上限 → 重建 WebView
+      if (!everRendered.current && reloadAttempts.current < 2) {
+        reloadAttempts.current += 1;
+        setTimeout(() => setMapKey((k) => k + 1), 300);
+      } else if (!everRendered.current) {
+        setRenderState('failed');
+      }
+      return;
+    }
+
     if (msg.type !== 'tilecheck') return;
     if ((msg.loaded ?? 0) > 0) {
       everRendered.current = true;
       reloadAttempts.current = 0;
+      setRenderState('ready');
       return;
     }
-    // 白屏：尚未成功渲染过，且重试次数未超上限 → 重建 WebView
+    // 瓦片为 0：尚未成功渲染过，且重试次数未超上限 → 重建 WebView
     if (!everRendered.current && reloadAttempts.current < 2) {
       reloadAttempts.current += 1;
       setTimeout(() => setMapKey((k) => k + 1), 300);
+    } else if (!everRendered.current) {
+      setRenderState('failed');
     }
   };
+
+  // 手动重试：重置计数并重建 WebView
+  const retryMap = () => {
+    reloadAttempts.current = 0;
+    everRendered.current = false;
+    setRenderState('loading');
+    setMapKey((k) => k + 1);
+  };
+
+  // 超时兜底：进入 loading 后若长时间未收到渲染成功回执，切换为可重试状态
+  React.useEffect(() => {
+    if (renderState !== 'loading') return;
+    const timer = setTimeout(() => {
+      if (!everRendered.current) setRenderState('failed');
+    }, 7000);
+    return () => clearTimeout(timer);
+  }, [renderState, mapKey]);
+
+  // 二次兜底注入：若 injectedJavaScriptBeforeContentLoaded 未生效（window.L 缺失），
+  // 在 onLoadEnd 再注入一次 Leaflet。已注入则跳过，避免重复定义影响已初始化的地图。
+  const fallbackInject = `try{if(!window.L){${leafletJs}}}catch(e){}`;
 
   return (
     <View style={styles.wrap}>
@@ -112,6 +139,7 @@ export function PartnerMap({ snapshot, moodEmoji }: Props) {
         key={mapKey}
         ref={webRef}
         source={{ html, baseUrl: 'https://vrxpmzashzvuzhbizqph.supabase.co/' }}
+        injectedJavaScriptBeforeContentLoaded={leafletJs}
         style={StyleSheet.absoluteFill}
         originWhitelist={['*']}
         javaScriptEnabled
@@ -123,8 +151,11 @@ export function PartnerMap({ snapshot, moodEmoji }: Props) {
         onShouldStartLoadWithRequest={() => true}
         onMessage={onMessage}
         onLoadEnd={() => {
-          // 加载完成后补发位置与心情图标（首次挂载时 effect 可能早于加载）
+          // 兜底注入 Leaflet（若尚未注入）
+          webRef.current?.injectJavaScript(fallbackInject);
+          // 补发位置与心情图标（首次挂载时 effect 可能早于加载）
           webRef.current?.injectJavaScript(
+            `try{window.__target=[${glat},${glng},${JSON.stringify(emoji)}];}catch(e){}` +
             `window.__updatePartner && window.__updatePartner(${glat}, ${glng}, ${JSON.stringify(emoji)});`,
           );
           if (moodEmoji) {
@@ -132,8 +163,6 @@ export function PartnerMap({ snapshot, moodEmoji }: Props) {
               `window.__showMoodPin && window.__showMoodPin(${JSON.stringify(moodEmoji.label || '平安')});`,
             );
           }
-          // 延迟探测瓦片渲染结果（给网络瓦片一点加载时间）
-          setTimeout(checkRendered, 1800);
         }}
         onError={() => {
           // WebView 本身加载失败 → 也尝试重建一次
@@ -143,6 +172,27 @@ export function PartnerMap({ snapshot, moodEmoji }: Props) {
           }
         }}
       />
+
+      {/* 原生兜底：地图尚未渲染出来时的占位，避免纯白屏且可手动重试 */}
+      {renderState !== 'ready' && (
+        <TouchableOpacity
+          style={styles.fallbackOverlay}
+          activeOpacity={renderState === 'failed' ? 0.7 : 1}
+          onPress={renderState === 'failed' ? retryMap : undefined}
+        >
+          {renderState === 'loading' ? (
+            <>
+              <ActivityIndicator size="small" color={theme.colors.primary} />
+              <Text style={styles.fallbackText}>地图加载中…</Text>
+            </>
+          ) : (
+            <>
+              <Ionicons name="refresh" size={22} color={theme.colors.primary} />
+              <Text style={styles.fallbackText}>地图加载失败，点按重试</Text>
+            </>
+          )}
+        </TouchableOpacity>
+      )}
 
       <TouchableOpacity style={styles.locateBtn} onPress={locate} activeOpacity={0.85}>
         <Ionicons name="locate" size={20} color={theme.colors.primary} />
@@ -158,7 +208,10 @@ export function PartnerMap({ snapshot, moodEmoji }: Props) {
   );
 }
 
-/** 生成 WebView 内的完整 HTML（Leaflet CSS/JS 全部内联） */
+/**
+ * 生成 WebView 骨架 HTML（约 16KB）：CSS 内联，Leaflet JS 与初始化脚本分离。
+ * 初始化脚本轮询等待 window.L 就绪后再建图，摆脱 iOS 大字符串加载限制。
+ */
 function buildMapHtml(lat: number, lon: number, emoji: string, isAbroad: boolean): string {
   // 国内用高德瓦片（中文标注、GCJ-02）；海外用 OpenStreetMap（全球覆盖、WGS-84）
   const tileUrl = isAbroad
@@ -186,47 +239,80 @@ html, body, #map { margin:0; padding:0; width:100%; height:100%; overflow:hidden
 </head>
 <body>
 <div id="map"></div>
-<script>${leafletJs}</script>
 <script>
-  var map = L.map('map', {
-    zoomControl:false, attributionControl:false,
-    touchZoom:true, scrollWheelZoom:true, doubleClickZoom:true, boxZoom:true,
-    tapping:false
-  }).setView([${lat}, ${lon}], ${DEFAULT_ZOOM});
-  L.tileLayer('${tileUrl}', {
-    ${tileSubdomains} maxZoom: ${isAbroad ? '19' : '18'}, minZoom: 3
-  }).addTo(map);
+(function(){
+  function post(o){ try { window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify(o)); } catch(e){} }
+  window.onerror = function(m,s,l,c){ post({type:'maperror',msg:'onerror:'+m+'@'+l}); };
+  var tries = 0, map = null, marker = null, circle = null, moodLayer = null;
+  var initLat = ${Number(lat) || DEFAULT_LAT}, initLon = ${Number(lon) || DEFAULT_LON}, initEmoji = ${JSON.stringify(emoji)};
 
-  var icon = L.divIcon({ className:'', html:'<div class="tpin">${emoji}</div>', iconSize:[46,46], iconAnchor:[23,23] });
-  var marker = L.marker([${lat}, ${lon}], { icon: icon }).addTo(map);
-  var circle = L.circle([${lat}, ${lon}], { radius:120, color:'rgba(255,92,138,0.35)',
-    weight:1, fillColor:'rgba(255,92,138,0.12)', fillOpacity:1 }).addTo(map);
+  function makeIcon(em){
+    return L.divIcon({ className:'', html:'<div class="tpin">'+em+'</div>', iconSize:[46,46], iconAnchor:[23,23] });
+  }
 
-  window.__updatePartner = function(la, lo, em) {
-    marker.setLatLng([la, lo]);
-    circle.setLatLng([la, lo]);
-    marker.setIcon(L.divIcon({ className:'', html:'<div class="tpin">'+em+'</div>', iconSize:[46,46], iconAnchor:[23,23] }));
-    map.panTo([la, lo]);
-  };
-  window.__locatePartner = function(la, lo) {
-    map.flyTo([la, lo], ${DEFAULT_ZOOM}, { duration: 0.6 });
-  };
-  var moodLayer = null;
-  window.__showMoodPin = function(label) {
-    if (moodLayer) { map.removeLayer(moodLayer); moodLayer = null; }
-    var pos = marker.getLatLng();
-    var safe = String(label || '平安').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-    var pin = L.divIcon({
-      className:'mood-bubble-wrap',
-      html:'<div class="mood-bubble"><div class="mood-pin">'+safe+'</div></div>',
-      iconSize:[120,44], iconAnchor:[60,54]
-    });
-    var m = L.marker(pos, { icon: pin, interactive:false }).addTo(map);
-    moodLayer = m;
-    setTimeout(function(){ if (moodLayer === m) { map.removeLayer(m); moodLayer = null; } }, 4000);
-  };
-  // 供原生探测：当前已加载的瓦片数
-  window.__tileCount = function(){ return document.querySelectorAll('img.leaflet-tile-loaded').length; };
+  function boot(){
+    if (!window.L) {
+      if (++tries < 60) { setTimeout(boot, 50); return; } // 最多等 3 秒，等注入的 Leaflet 就绪
+      post({type:'maperror', msg:'leaflet_not_loaded'});
+      return;
+    }
+    try {
+      map = L.map('map', {
+        zoomControl:false, attributionControl:false,
+        touchZoom:true, scrollWheelZoom:true, doubleClickZoom:true, boxZoom:true, tapping:false
+      }).setView([initLat, initLon], ${DEFAULT_ZOOM});
+      L.tileLayer('${tileUrl}', {
+        ${tileSubdomains} maxZoom: ${isAbroad ? '19' : '18'}, minZoom: 3
+      }).addTo(map);
+      marker = L.marker([initLat, initLon], { icon: makeIcon(initEmoji) }).addTo(map);
+      circle = L.circle([initLat, initLon], { radius:120, color:'rgba(255,92,138,0.35)',
+        weight:1, fillColor:'rgba(255,92,138,0.12)', fillOpacity:1 }).addTo(map);
+
+      window.__updatePartner = function(la, lo, em){
+        try {
+          if (!map) return;
+          var p = [Number(la), Number(lo)];
+          marker.setLatLng(p); circle.setLatLng(p);
+          marker.setIcon(makeIcon(em));
+          map.panTo(p);
+        } catch(e){}
+      };
+      window.__locatePartner = function(la, lo){
+        try { if (map) map.flyTo([Number(la), Number(lo)], ${DEFAULT_ZOOM}, { duration: 0.6 }); } catch(e){}
+      };
+      window.__showMoodPin = function(label){
+        try {
+          if (!map) return;
+          if (moodLayer) { map.removeLayer(moodLayer); moodLayer = null; }
+          var pos = marker.getLatLng();
+          var safe = String(label || '平安').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+          var pin = L.divIcon({
+            className:'mood-bubble-wrap',
+            html:'<div class="mood-bubble"><div class="mood-pin">'+safe+'</div></div>',
+            iconSize:[120,44], iconAnchor:[60,54]
+          });
+          var m = L.marker(pos, { icon: pin, interactive:false }).addTo(map);
+          moodLayer = m;
+          setTimeout(function(){ if (moodLayer === m) { map.removeLayer(m); moodLayer = null; } }, 4000);
+        } catch(e){}
+      };
+      window.__tileCount = function(){ return document.querySelectorAll('img.leaflet-tile-loaded').length; };
+      window.__mapReady = true;
+
+      // 若原生已先注入目标坐标，立即同步过去
+      if (Array.isArray(window.__target)) {
+        window.__updatePartner(window.__target[0], window.__target[1], window.__target[2]);
+      }
+      // 瓦片渲染检测（给网络瓦片一点加载时间）
+      setTimeout(function(){
+        post({type:'tilecheck', loaded: document.querySelectorAll('img.leaflet-tile-loaded').length});
+      }, 2500);
+    } catch(e) {
+      post({type:'maperror', msg:'init:'+String(e)});
+    }
+  }
+  boot();
+})();
 </script>
 </body>
 </html>`;
@@ -274,4 +360,9 @@ const styles = StyleSheet.create({
     marginRight: 6,
   },
   liveText: { fontSize: theme.font.xs, color: theme.colors.text, fontWeight: '600' },
+  fallbackOverlay: {
+    position: 'absolute', left: 0, right: 0, top: 0, bottom: 0,
+    alignItems: 'center', justifyContent: 'center', gap: 8,
+  },
+  fallbackText: { fontSize: theme.font.xs, color: theme.colors.textSub },
 });
