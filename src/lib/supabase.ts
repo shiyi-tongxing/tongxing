@@ -921,12 +921,12 @@ export async function saveCoupleNotes(whisper: string, wishes: unknown[]): Promi
  * 订阅共享表的变化：任一方改动，另一方立即收到回调。
  * RLS 保证只会收到「我或伴侣」那一行，因此无需 filter。
  */
-export function subscribeCoupleExtras(onChange: (table: 'daily_log' | 'notes') => void): () => void {
+export function subscribeCoupleExtras(onChange: (table: 'daily_log' | 'notes' | 'meetings') => void): () => void {
   const topic = `couple-extras-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   let channel: ReturnType<typeof supabase.channel> | null = null;
   try {
     channel = supabase.channel(topic);
-    const mk = (table: 'couple_daily_log' | 'couple_notes', key: 'daily_log' | 'notes') =>
+    const mk = (table: 'couple_daily_log' | 'couple_notes' | 'couple_meetings', key: 'daily_log' | 'notes' | 'meetings') =>
       (payload: RealtimePostgresChangesPayload<Record<string, unknown>>) => {
         try {
           const row = payload.new as Record<string, unknown> | null;
@@ -935,6 +935,7 @@ export function subscribeCoupleExtras(onChange: (table: 'daily_log' | 'notes') =
       };
     channel.on('postgres_changes', { event: '*', schema: 'public', table: 'couple_daily_log' }, mk('couple_daily_log', 'daily_log'));
     channel.on('postgres_changes', { event: '*', schema: 'public', table: 'couple_notes' }, mk('couple_notes', 'notes'));
+    channel.on('postgres_changes', { event: '*', schema: 'public', table: 'couple_meetings' }, mk('couple_meetings', 'meetings'));
     channel.subscribe();
   } catch (e) {
     console.warn('[同行] 订阅共享功能失败:', e);
@@ -942,4 +943,64 @@ export function subscribeCoupleExtras(onChange: (table: 'daily_log' | 'notes') =
   return () => {
     if (channel) { try { void supabase.removeChannel(channel); } catch {} }
   };
+}
+
+/** ==================== 见面记录（次数 / 时间 / 趣事 / 照片）==================== */
+
+export interface CoupleMeetingsResult {
+  data: Record<string, unknown>;
+  updated_at?: string;
+}
+
+/** 读取这对情侣的见面记录（未建表 / 未配对时返回 null） */
+export async function getCoupleMeetings(): Promise<CoupleMeetingsResult | null> {
+  try {
+    const { data, error } = await supabase.rpc('get_couple_meetings');
+    if (error) return null;
+    if (!data) return null;
+    const row = data as { data?: unknown; updated_at?: string };
+    return {
+      data: (row.data && typeof row.data === 'object') ? row.data as Record<string, unknown> : {},
+      updated_at: row.updated_at,
+    };
+  } catch { return null; }
+}
+
+/** 保存整份见面记录（双方共用一行） */
+export async function saveCoupleMeetings(data: Record<string, unknown>): Promise<boolean> {
+  try {
+    const { error } = await supabase.rpc('save_couple_meetings', { p_data: data });
+    if (error) { console.warn('[同行] 见面记录云端同步失败:', error.message); return false; }
+    return true;
+  } catch { return false; }
+}
+
+/** 上传见面照片到 meeting-photos 私有桶，返回 storage_path（形如 {userId}/{uuid}.jpg） */
+export async function uploadMeetingPhoto(base64Jpeg: string): Promise<string> {
+  const me = await ensureSignedIn();
+  const bytes = Uint8Array.from(atob(base64Jpeg), (c) => c.charCodeAt(0));
+  const path = `${me}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+  const { error } = await supabase.storage
+    .from('meeting-photos')
+    .upload(path, bytes, { contentType: 'image/jpeg', upsert: false });
+  if (error) throw new Error('上传照片失败：' + error.message);
+  return path;
+}
+
+/** 取见面照片的签名 URL（有效期 10 分钟） */
+export async function getMeetingPhotoUrl(storagePath: string): Promise<string | null> {
+  try {
+    const { data, error } = await supabase.storage
+      .from('meeting-photos')
+      .createSignedUrl(storagePath, 600);
+    if (error || !data) return null;
+    return data.signedUrl;
+  } catch { return null; }
+}
+
+/** 删除见面照片 */
+export async function deleteMeetingPhoto(storagePath: string): Promise<void> {
+  try {
+    await supabase.storage.from('meeting-photos').remove([storagePath]);
+  } catch {}
 }
