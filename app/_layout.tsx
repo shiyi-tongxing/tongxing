@@ -3,11 +3,14 @@ import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { PartnerProvider } from '@/hooks/usePartner';
 import { useScreenShareGlobal } from '@/hooks/useScreenShareGlobal';
+import { useMeetingDetection } from '@/hooks/useMeetingDetection';
 import ErrorBoundary from '@/components/ErrorBoundary';
 
 function AppShell() {
   // 全局截屏请求处理：App 在前台任意页面收到请求都能自动截屏回传
   useScreenShareGlobal();
+  // 全局见面自动识别：任意页面根据双方距离自动记录碰面
+  useMeetingDetection();
   return (
     <>
       <StatusBar style="dark" />
@@ -31,6 +34,7 @@ function AppShell() {
         <Stack.Screen name="screenShare" />
         <Stack.Screen name="dailyLog" />
         <Stack.Screen name="notes" />
+        <Stack.Screen name="meetings" />
       </Stack>
     </>
   );
