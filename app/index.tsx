@@ -26,6 +26,9 @@ import {
   loadAnniversaries, getTogetherDate, daysTogether, nearestAnniversary,
   syncFromCloud, subscribeRemote, type Anniversary,
 } from '@/lib/anniversary';
+import {
+  loadMeetings, syncMeetingsFromCloud, subscribeMeetings,
+} from '@/lib/meetings';
 
 export default function HomeScreen() {
   const {
@@ -37,6 +40,8 @@ export default function HomeScreen() {
   // 纪念日：首页显示「在一起天数」或最近的倒计时
   const [annivSummary, setAnnivSummary] = useState<string | null>(null);
   const [annivEmoji, setAnnivEmoji] = useState('💕');
+  // 见面次数：首页显示次数摘要
+  const [meetCount, setMeetCount] = useState(0);
 
   // 根据「在一起日期 / 纪念日列表」算出首页摘要文案
   const computeAnniv = (together: string | null, list: Anniversary[]) => {
@@ -79,6 +84,15 @@ export default function HomeScreen() {
     // 对方改动时自动刷新首页摘要
     const unsub = subscribeRemote((data) => computeAnniv(data.together, data.list));
     return () => unsub();
+  }, []);
+
+  // 见面次数：本地秒开 + 云端同步 + 实时订阅 + 自动识别新增
+  React.useEffect(() => {
+    let alive = true;
+    void loadMeetings().then((d) => { if (alive) setMeetCount(d.meetings.length); }).catch(() => {});
+    void syncMeetingsFromCloud(true).then((d) => { if (alive && d) setMeetCount(d.meetings.length); }).catch(() => {});
+    const unsub = subscribeMeetings((d) => { if (alive) setMeetCount(d.meetings.length); });
+    return () => { alive = false; try { unsub(); } catch {} };
   }, []);
 
   const handleDiagnose = async () => {
@@ -217,6 +231,19 @@ export default function HomeScreen() {
               <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
             </TouchableOpacity>
 
+            <TouchableOpacity style={styles.momentsCard} onPress={() => router.push('/meetings')}>
+              <View style={styles.momentsIcon}>
+                <Text style={styles.momentsEmoji}>💞</Text>
+              </View>
+              <View style={styles.momentsText}>
+                <Text style={styles.momentsTitle}>见面记录</Text>
+                <Text style={styles.momentsSub}>
+                  {meetCount > 0 ? `你们已经见面 ${meetCount} 次 · 点开写趣事、看照片` : '靠近自动记录 · 写趣事、存照片'}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
+            </TouchableOpacity>
+
             {!tracking && (
               <TouchableOpacity style={styles.enableCard} onPress={handleEnable} disabled={enabling}>
                 {enabling ? (
@@ -282,6 +309,10 @@ export default function HomeScreen() {
             <TouchableOpacity style={styles.extraBtn} onPress={() => router.push('/notes')} activeOpacity={0.7}>
               <Text style={styles.extraEmoji}>💌</Text>
               <Text style={styles.extraText}>悄悄话</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.extraBtn} onPress={() => router.push('/meetings')} activeOpacity={0.7}>
+              <Text style={styles.extraEmoji}>💞</Text>
+              <Text style={styles.extraText}>见面记录</Text>
             </TouchableOpacity>
           </View>
         </View>
