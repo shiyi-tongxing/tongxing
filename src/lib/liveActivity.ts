@@ -3,6 +3,22 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { MOOD_META, type PartnerSnapshot, type DisplaySettings } from './types';
 
 const BG_VERSION_KEY = 'tongxing.lockscreen.bgVersion';
+const HOME_WHISPER_KEY = 'tongxing.home-whisper.v1';
+
+/** 读取今日悄悄话（仅当天有效，跨天返回空），供锁屏卡片展示 */
+async function getTodayWhisperText(): Promise<string> {
+  try {
+    const raw = await AsyncStorage.getItem(HOME_WHISPER_KEY);
+    if (!raw) return '';
+    const rec = JSON.parse(raw) as { text?: string; dayKey?: string };
+    const d = new Date();
+    const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    if (rec?.dayKey !== today) return '';
+    return String(rec?.text || '').trim();
+  } catch {
+    return '';
+  }
+}
 /** 最近一次快照缓存：选完背景图后用它立即重绘锁屏，不必等下一次定位刷新 */
 let lastSnap: PartnerSnapshot | null = null;
 let lastSettings: DisplaySettings | null = null;
@@ -89,6 +105,7 @@ async function buildPayload(snap: PartnerSnapshot): Promise<Record<string, any>>
     moodText: moodMeta?.label ?? '',
     batteryText,
     timeText,
+    whisperText: await getTodayWhisperText(),
     isLive: snap.isLive,
     bgVersion,
   };
