@@ -112,6 +112,50 @@ class ScreenCaptureModule(private val reactContext: ReactApplicationContext) :
                     .edit().remove(K_CODE).remove(K_DATA).remove(K_AUTH_AT).apply()
             } catch (_: Throwable) {}
         }
+
+        // ====================================================================
+        // v53：供原生常驻轮询服务 (ScreenCaptureService) 共享投影与凭证。
+        // 关键：MediaProjection 授权 token 是一次性的，模块与服务必须共用同一个
+        // 投影对象，绝不能各自 getMediaProjection，否则 native 层崩溃。
+        // ====================================================================
+
+        /** 取共享投影（可能为空） */
+        fun sharedProjection(): MediaProjection? = cachedProjection
+
+        /** 设置共享投影——服务恢复凭证后创建投影，写回这里供模块复用 */
+        fun setSharedProjection(p: MediaProjection?, ctx: android.content.Context) {
+            cachedProjection = p
+            if (p != null) {
+                try {
+                    p.registerCallback(object : MediaProjection.Callback() {
+                        override fun onStop() {
+                            cachedProjection = null
+                            lastError = "PROJECTION_STOPPED: 投影被系统停止，下次截屏将自动恢复"
+                        }
+                    }, Handler(Looper.getMainLooper()))
+                } catch (_: Exception) {}
+            }
+        }
+
+        fun sharedResultCode(): Int = resultCode
+        fun sharedResultData(): Intent? = resultData
+
+        /** 服务侧从磁盘恢复凭证到内存（与模块共用同一份） */
+        fun restoreShared(ctx: android.content.Context): Boolean = restoreCredential(ctx)
+
+        /** 服务侧清空失效凭证 */
+        fun clearShared(ctx: android.content.Context) = clearCredential(ctx)
+
+        /** 服务侧写步骤探针到独立日志（与模块共用一个文件） */
+        fun probeStep(ctx: android.content.Context, step: String) {
+            try {
+                File(ctx.filesDir, "capture_probe.log")
+                    .appendText("${System.currentTimeMillis()} $step\n")
+            } catch (_: Exception) {}
+        }
+
+        /** 服务侧记录最近一次错误 */
+        fun setLastError(msg: String) { lastError = msg }
     }
 
     private var pendingPromise: Promise? = null
@@ -139,6 +183,64 @@ class ScreenCaptureModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun isAvailable(promise: Promise) {
         promise.resolve(Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP)
+    }
+
+    /**
+     * v53：JS 登录成功后把 Supabase 配置与当前会话凭证同步给原生层。
+     * 原生常驻服务凭此独立鉴权、轮询请求、回传截图，完全不依赖 JS 层是否存活。
+     * 这是「不点开 App 也能自动截屏」的关键：凭证落地到磁盘，服务被系统重建也能恢复。
+     */
+    @ReactMethod
+    fun syncConfig(
+        url: String,
+        anonKey: String,
+        accessToken: String,
+        refreshToken: String,
+        myUserId: String,
+        partnerId: String,
+        enabled: Boolean,
+        partnerName: String,
+    ) {
+        try {
+            NativeConfig.save(
+                reactContext, url, anonKey, accessToken, refreshToken,
+                myUserId, partnerId, enabled, partnerName,
+            )
+        } catch (_: Throwable) {}
+    }
+
+    /** v53：只更新「允许共享」开关（用户在截屏页切换时同步给原生） */
+    @ReactMethod
+    fun setAutoEnabled(enabled: Boolean) {
+        NativeConfig.setEnabled(reactContext, enabled)
+    }
+
+    /**
+     * v53：JS 切前台时先从原生读取「已被原生续期过的最新凭证」。
+     * 原因：App 后台期间原生会 refresh token（refresh_token 会轮换），JS 手里的旧 token 已失效。
+     * 若 JS 直接用旧 token 覆盖原生，会触发重新登录换 user → 配对错乱。
+     * JS 读到最新凭证后注入回 supabase session，两边统一用同一份，彻底消除竞态。
+     */
+    @ReactMethod
+    fun getTokens(promise: Promise) {
+        try {
+            NativeConfig.reload(reactContext)
+            val o = org.json.JSONObject()
+            o.put("accessToken", NativeConfig.accessToken)
+            o.put("refreshToken", NativeConfig.refreshToken)
+            o.put("myUserId", NativeConfig.myUserId)
+            promise.resolve(o.toString())
+        } catch (e: Throwable) {
+            promise.resolve("")
+        }
+    }
+
+    /** v53：让用户手动触发一次原生轮询（授权成功后立即生效，不必等下个周期） */
+    @ReactMethod
+    fun kickPolling() {
+        ScreenCaptureService.kick(reactContext.applicationContext)
+        // v60：配置同步后立即触发一次 Doze 心跳（确保心跳服务已随共享开启而运行）
+        DozeHeartbeatService.kick(reactContext.applicationContext)
     }
 
     /**
@@ -294,6 +396,12 @@ class ScreenCaptureModule(private val reactContext: ReactApplicationContext) :
             if (Companion.lastError.isNotEmpty()) {
                 if (sb.isNotEmpty()) sb.append("\n\n")
                 sb.append("[最近一次错误]\n").append(Companion.lastError)
+            }
+            // v53：原生常驻轮询日志（自动截屏全流程）
+            val poll = SupabaseApi.readLog(reactContext)
+            if (poll.isNotEmpty()) {
+                if (sb.isNotEmpty()) sb.append("\n\n")
+                sb.append("[原生自动截屏日志]\n").append(poll)
             }
         } catch (_: Exception) {}
         promise.resolve(sb.toString())
@@ -504,7 +612,11 @@ class ScreenCaptureModule(private val reactContext: ReactApplicationContext) :
                 }
                 Thread.sleep(20)
             }
-            if (ScreenCaptureService.isRunning) return true
+            if (ScreenCaptureService.isRunning) {
+                // v60：截屏前台服务就绪后拉起 Doze 心跳，锁屏静止时穿透唤醒轮询
+                DozeHeartbeatService.start(reactContext.applicationContext)
+                return true
+            }
             Companion.lastError = ScreenCaptureService.startError.ifEmpty {
                 "FGS_TIMEOUT: 截屏服务未能进入前台（可能被系统限制）"
             }
