@@ -82,11 +82,19 @@ export async function loadNotes(): Promise<NotesData> {
   }
 }
 
+// 竞态保护：本地刚写入后的短时间内，忽略 realtime / 主动同步回传的云端旧数据，
+// 避免「写完 → 立刻返回首页 → 拉到尚未落库的旧内容 → 把刚写的悄悄话冲掉」。
+// 与 dailyLog 采用同一套已验证方案。
+let lastLocalWriteAt = 0;
+
 export async function saveNotes(data: NotesData): Promise<void> {
   const clean = sanitize(data);
+  lastLocalWriteAt = Date.now();
   await AsyncStorage.setItem(KEY, JSON.stringify(clean));
   const whisperJson = JSON.stringify(clean.whispers);
-  void saveCoupleNotes(whisperJson, clean.wishes as unknown[]);
+  // 等待云端写入完成（而非 fire-and-forget），确保 realtime 推送的是最新内容，
+  // 也让对方设备能真正拉到这次写入。
+  try { await saveCoupleNotes(whisperJson, clean.wishes as unknown[]); } catch {}
 }
 
 /** 写我的纸条（只改自己的 key，不动对方的） */
@@ -120,7 +128,10 @@ export async function removeWish(data: NotesData, id: string): Promise<NotesData
 }
 
 /** 云端的 whisper 是 JSON 字符串，转成 map */
-export async function syncNotesFromCloud(): Promise<NotesData | null> {
+export async function syncNotesFromCloud(force = false): Promise<NotesData | null> {
+  // 本地刚写入 2 秒内跳过云端覆盖，避免竞态把刚写的悄悄话冲掉。
+  // App 首次进入的主动同步由调用方传 force=true 不受此限制。
+  if (!force && Date.now() - lastLocalWriteAt < 2000) return null;
   const remote = await getCoupleNotes();
   if (!remote) return null;
   const merged = sanitize({
