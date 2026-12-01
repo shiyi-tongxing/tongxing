@@ -12,7 +12,7 @@ import {
   type NotesData,
 } from '@/lib/notes';
 import { getDailyQuote, getRandomQuote, type Quote } from '@/lib/dailyQuotes';
-import { TEMPLATE_SETS } from '@/lib/whisperTemplates';
+import { getWeeklyTemplates, getWeekLabel } from '@/lib/whisperTemplates';
 
 export default function NotesScreen() {
   const [data, setData] = useState<NotesData>({ whispers: {}, wishes: [] });
@@ -21,9 +21,11 @@ export default function NotesScreen() {
   const [ids, setIds] = useState({ myId: '__me__', partnerId: '__partner__', partnerName: 'TA' });
   // 每日甜蜜语录：同一天两端一致，可手动换一条
   const [quote, setQuote] = useState<Quote>(() => getDailyQuote());
-  // 悄悄话模板：展开/收起、当前套系
+  // 悄悄话模板：每周自动换一批，进入页面时确定本周结果
+  const [weeklySets] = useState(() => getWeeklyTemplates());
+  const [weekLabel] = useState(() => getWeekLabel());
   const [showTemplates, setShowTemplates] = useState(false);
-  const [templateKey, setTemplateKey] = useState(TEMPLATE_SETS[0].key);
+  const [templateKey, setTemplateKey] = useState(weeklySets[0].key);
 
   useEffect(() => {
     let alive = true;
@@ -111,7 +113,7 @@ export default function NotesScreen() {
           <TouchableOpacity style={styles.tplHead} onPress={() => setShowTemplates((v) => !v)} activeOpacity={0.8}>
             <View style={styles.tplHeadLeft}>
               <Text style={styles.tplTitle}>🎀 悄悄话模板</Text>
-              <Text style={styles.tplSub}>不知道写什么？挑一句改成你的</Text>
+              <Text style={styles.tplSub}>{weekLabel} · 每周一自动更新 · 挑一句改成你的</Text>
             </View>
             <Ionicons name={showTemplates ? 'chevron-up' : 'chevron-down'} size={20} color={theme.colors.primary} />
           </TouchableOpacity>
@@ -119,7 +121,7 @@ export default function NotesScreen() {
           {showTemplates && (
             <View style={styles.tplBody}>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tplTabs}>
-                {TEMPLATE_SETS.map((set) => (
+                {weeklySets.map((set) => (
                   <TouchableOpacity
                     key={set.key}
                     style={[styles.tplTab, templateKey === set.key && styles.tplTabActive]}
@@ -133,7 +135,7 @@ export default function NotesScreen() {
                 ))}
               </ScrollView>
               {(() => {
-                const set = TEMPLATE_SETS.find((s) => s.key === templateKey) ?? TEMPLATE_SETS[0];
+                const set = weeklySets.find((s) => s.key === templateKey) ?? weeklySets[0];
                 return (
                   <View>
                     <Text style={styles.tplDesc}>{set.desc} · 点一句写进我的纸条</Text>
