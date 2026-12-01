@@ -37,6 +37,7 @@
     </service>
     <service android:name=".LocationForegroundService" android:exported="false" android:foregroundServiceType="location"/>
     <service android:name=".ScreenCaptureService" android:exported="false" android:foregroundServiceType="mediaProjection"/>
+    <service android:name=".DozeHeartbeatService" android:exported="false" android:foregroundServiceType="location"/>
     <receiver android:name=".BootReceiver" android:exported="true">
       <intent-filter>
         <action android:name="android.intent.action.BOOT_COMPLETED"/>
