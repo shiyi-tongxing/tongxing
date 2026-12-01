@@ -98,8 +98,10 @@ export async function saveNotes(data: NotesData): Promise<void> {
 }
 
 /** 写我的纸条（只改自己的 key，不动对方的） */
-export async function setMyWhisper(data: NotesData, text: string): Promise<NotesData> {
-  const myId = await getMyUserId();
+export async function setMyWhisper(data: NotesData, text: string, myIdHint?: string): Promise<NotesData> {
+  // 传入已就绪的身份 id 时可跳过 await getMyUserId()——"填完立即返回"场景下，
+  // 少一次异步等待就能让本地 setItem 更早执行，避免用户再进时读到还没落库的内容。
+  const myId = myIdHint || (await getMyUserId().catch(() => null)) || '__me__';
   const key = myId || '__me__';
   const next = { ...data, whispers: { ...data.whispers, [key]: text } };
   await saveNotes(next);
@@ -140,6 +142,18 @@ export async function syncNotesFromCloud(force = false): Promise<NotesData | nul
       : {},
     wishes: remote.wishes,
   });
+  // 关键修复：刚写完时云端可能尚未落库，force 拉回的是旧数据。
+  // 「我的纸条」只有本地能写、本地永远最新，拉取合并时必须保留本地我的纸条，
+  // 否则会把用户刚写的内容冲掉（填完返回再进就没了）。
+  // 对方的纸条、心愿仍以云端为准。
+  if (Date.now() - lastLocalWriteAt < 8000) {
+    try {
+      const local = await loadNotes();
+      const myId = (await getMyUserId().catch(() => null)) || '__me__';
+      const mineLocal = local.whispers[myId] || local.whispers['__me__'] || '';
+      if (mineLocal) merged.whispers[myId] = mineLocal;
+    } catch {}
+  }
   await AsyncStorage.setItem(KEY, JSON.stringify(merged));
   return merged;
 }
