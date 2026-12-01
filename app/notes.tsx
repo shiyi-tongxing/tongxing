@@ -11,12 +11,15 @@ import {
   syncNotesFromCloud, subscribeNotes, getIdentity, splitWhispers,
   type NotesData,
 } from '@/lib/notes';
+import { getDailyQuote, getRandomQuote, type Quote } from '@/lib/dailyQuotes';
 
 export default function NotesScreen() {
   const [data, setData] = useState<NotesData>({ whispers: {}, wishes: [] });
   const [myDraft, setMyDraft] = useState('');
   const [wishDraft, setWishDraft] = useState('');
   const [ids, setIds] = useState({ myId: '__me__', partnerId: '__partner__', partnerName: 'TA' });
+  // 每日甜蜜语录：同一天两端一致，可手动换一条
+  const [quote, setQuote] = useState<Quote>(() => getDailyQuote());
 
   useEffect(() => {
     let alive = true;
@@ -70,6 +73,33 @@ export default function NotesScreen() {
           </TouchableOpacity>
           <Text style={styles.title}>我想对你说</Text>
           <View style={styles.back} />
+        </View>
+
+        {/* 今日甜蜜语录 */}
+        <View style={[styles.paperCard, styles.quoteCard]}>
+          <View style={[styles.tape, { backgroundColor: 'rgba(255,140,170,0.55)' }]} />
+          <View style={styles.quoteHead}>
+            <Text style={styles.quoteTitle}>🍬 今日甜蜜语录</Text>
+            <View style={styles.quoteTag}>
+              <Text style={styles.quoteTagText}>{quote.tag === '撩' ? '😳 有点撩' : '💗 超甜'}</Text>
+            </View>
+          </View>
+          <Text style={styles.quoteText}>{quote.text}</Text>
+          <View style={styles.quoteActions}>
+            <TouchableOpacity style={styles.quoteBtn} onPress={() => setQuote(getRandomQuote(quote.text))} activeOpacity={0.7}>
+              <Ionicons name="shuffle-outline" size={15} color={theme.colors.primary} />
+              <Text style={styles.quoteBtnText}>换一条</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.quoteBtn, styles.quoteBtnSolid]}
+              onPress={() => setMyDraft((prev) => (prev ? `${prev.trimEnd()}\n${quote.text}` : quote.text))}
+              activeOpacity={0.7}
+            >
+              <Ionicons name="create-outline" size={15} color="#fff" />
+              <Text style={[styles.quoteBtnText, styles.quoteBtnTextSolid]}>写进我的纸条</Text>
+            </TouchableOpacity>
+          </View>
+          <Text style={styles.quoteHint}>每天自动换一句，你和 TA 看到的是同一条哦</Text>
         </View>
 
         {/* 我的纸条 */}
@@ -171,6 +201,18 @@ const styles = StyleSheet.create({
   theirText: { fontSize: theme.font.md, color: theme.colors.text, lineHeight: 26 },
   theirEmpty: { fontSize: theme.font.sm, color: theme.colors.textSub, lineHeight: 24, fontStyle: 'italic' },
   paperHint: { fontSize: 11, color: theme.colors.textSub, marginTop: 10, textAlign: 'right' },
+  quoteCard: { backgroundColor: '#FFF9F2', borderColor: '#FFE3CC', marginTop: 14 },
+  quoteHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
+  quoteTitle: { fontSize: theme.font.md, fontWeight: '700', color: theme.colors.orange },
+  quoteTag: { backgroundColor: theme.colors.primarySoft, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 4 },
+  quoteTagText: { fontSize: 11, color: theme.colors.primary, fontWeight: '700' },
+  quoteText: { fontSize: theme.font.lg, color: theme.colors.text, lineHeight: 30, fontWeight: '600', minHeight: 60 },
+  quoteActions: { flexDirection: 'row', gap: 10, marginTop: 14 },
+  quoteBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, paddingVertical: 10, borderRadius: 12, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.card },
+  quoteBtnSolid: { backgroundColor: theme.colors.primary, borderColor: theme.colors.primary },
+  quoteBtnText: { fontSize: theme.font.sm, color: theme.colors.primary, fontWeight: '700' },
+  quoteBtnTextSolid: { color: '#fff' },
+  quoteHint: { fontSize: 11, color: theme.colors.textSub, marginTop: 10, textAlign: 'center' },
   wishCard: { backgroundColor: theme.colors.card, marginHorizontal: 16, marginTop: 16, borderRadius: theme.radius.md, padding: 16, borderWidth: 1, borderColor: theme.colors.border },
   wishHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
   wishTitle: { fontSize: theme.font.md, fontWeight: '700', color: theme.colors.text },
