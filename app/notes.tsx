@@ -12,6 +12,7 @@ import {
   type NotesData,
 } from '@/lib/notes';
 import { getDailyQuote, getRandomQuote, type Quote } from '@/lib/dailyQuotes';
+import { TEMPLATE_SETS } from '@/lib/whisperTemplates';
 
 export default function NotesScreen() {
   const [data, setData] = useState<NotesData>({ whispers: {}, wishes: [] });
@@ -20,6 +21,9 @@ export default function NotesScreen() {
   const [ids, setIds] = useState({ myId: '__me__', partnerId: '__partner__', partnerName: 'TA' });
   // 每日甜蜜语录：同一天两端一致，可手动换一条
   const [quote, setQuote] = useState<Quote>(() => getDailyQuote());
+  // 悄悄话模板：展开/收起、当前套系
+  const [showTemplates, setShowTemplates] = useState(false);
+  const [templateKey, setTemplateKey] = useState(TEMPLATE_SETS[0].key);
 
   useEffect(() => {
     let alive = true;
@@ -100,6 +104,58 @@ export default function NotesScreen() {
             </TouchableOpacity>
           </View>
           <Text style={styles.quoteHint}>每天自动换一句，你和 TA 看到的是同一条哦</Text>
+        </View>
+
+        {/* 悄悄话模板：多风格，一键写进纸条 */}
+        <View style={styles.tplCard}>
+          <TouchableOpacity style={styles.tplHead} onPress={() => setShowTemplates((v) => !v)} activeOpacity={0.8}>
+            <View style={styles.tplHeadLeft}>
+              <Text style={styles.tplTitle}>🎀 悄悄话模板</Text>
+              <Text style={styles.tplSub}>不知道写什么？挑一句改成你的</Text>
+            </View>
+            <Ionicons name={showTemplates ? 'chevron-up' : 'chevron-down'} size={20} color={theme.colors.primary} />
+          </TouchableOpacity>
+
+          {showTemplates && (
+            <View style={styles.tplBody}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tplTabs}>
+                {TEMPLATE_SETS.map((set) => (
+                  <TouchableOpacity
+                    key={set.key}
+                    style={[styles.tplTab, templateKey === set.key && styles.tplTabActive]}
+                    onPress={() => setTemplateKey(set.key)}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={[styles.tplTabText, templateKey === set.key && styles.tplTabTextActive]}>
+                      {set.emoji} {set.name}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+              {(() => {
+                const set = TEMPLATE_SETS.find((s) => s.key === templateKey) ?? TEMPLATE_SETS[0];
+                return (
+                  <View>
+                    <Text style={styles.tplDesc}>{set.desc} · 点一句写进我的纸条</Text>
+                    {set.lines.map((line, i) => (
+                      <TouchableOpacity
+                        key={i}
+                        style={styles.tplLine}
+                        onPress={() => {
+                          setMyDraft((prev) => (prev ? `${prev.trimEnd()}\n${line}` : line));
+                          setShowTemplates(false);
+                        }}
+                        activeOpacity={0.7}
+                      >
+                        <Text style={styles.tplLineText}>{line}</Text>
+                        <Ionicons name="add-circle-outline" size={18} color={theme.colors.primary} />
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                );
+              })()}
+            </View>
+          )}
         </View>
 
         {/* 我的纸条 */}
@@ -213,6 +269,20 @@ const styles = StyleSheet.create({
   quoteBtnText: { fontSize: theme.font.sm, color: theme.colors.primary, fontWeight: '700' },
   quoteBtnTextSolid: { color: '#fff' },
   quoteHint: { fontSize: 11, color: theme.colors.textSub, marginTop: 10, textAlign: 'center' },
+  tplCard: { backgroundColor: theme.colors.card, marginHorizontal: 16, marginTop: 14, borderRadius: theme.radius.md, padding: 14, borderWidth: 1, borderColor: theme.colors.border },
+  tplHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  tplHeadLeft: { flex: 1 },
+  tplTitle: { fontSize: theme.font.md, fontWeight: '700', color: theme.colors.text },
+  tplSub: { fontSize: 11, color: theme.colors.textSub, marginTop: 2 },
+  tplBody: { marginTop: 12 },
+  tplTabs: { flexDirection: 'row', marginBottom: 12 },
+  tplTab: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 18, borderWidth: 1, borderColor: theme.colors.border, marginRight: 8, backgroundColor: theme.colors.bg },
+  tplTabActive: { backgroundColor: theme.colors.primary, borderColor: theme.colors.primary },
+  tplTabText: { fontSize: theme.font.sm, color: theme.colors.textSub, fontWeight: '600' },
+  tplTabTextActive: { color: '#fff' },
+  tplDesc: { fontSize: 11, color: theme.colors.textSub, marginBottom: 8 },
+  tplLine: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 10, paddingHorizontal: 12, borderRadius: 10, backgroundColor: theme.colors.primarySoft, marginBottom: 8 },
+  tplLineText: { flex: 1, fontSize: theme.font.sm, color: theme.colors.text, marginRight: 8, lineHeight: 20 },
   wishCard: { backgroundColor: theme.colors.card, marginHorizontal: 16, marginTop: 16, borderRadius: theme.radius.md, padding: 16, borderWidth: 1, borderColor: theme.colors.border },
   wishHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
   wishTitle: { fontSize: theme.font.md, fontWeight: '700', color: theme.colors.text },
