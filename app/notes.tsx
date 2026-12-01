@@ -31,28 +31,43 @@ export default function NotesScreen() {
 
   useEffect(() => {
     let alive = true;
-    void getIdentity().then((v) => { if (alive) setIds(v); }).catch(() => {});
-    const apply = (d: NotesData) => {
-      if (!alive) return;
-      setData(d);
-      const id = ids.myId;
-      const mine = d.whispers[id] || d.whispers['__me__'] || '';
-      // 正在编辑我的纸条时，保留用户当前输入，只用云端更新对方内容等其它数据
-      if (!editingRef.current) setMyDraft(mine);
-    };
-    loadNotes().then(apply).catch(() => {});
-    // 首次进入强制拉云端最新（绕过 2 秒写保护），之后订阅走实时
-    void syncNotesFromCloud(true).then((d) => { if (d) apply(d); }).catch(() => {});
-    const unsub = subscribeNotes(apply);
+
+    // 展示数据（对方纸条 / 心愿）走云端，随时更新；
+    // 但「我的纸条草稿」绝不被订阅回调覆盖——它只有本地权威，
+    // 否则对方一次无关更新或云端旧数据回传，都会把刚写的内容冲掉。
+    const applyData = (d: NotesData) => { if (alive) setData(d); };
+
+    // 先读本地尽快显示
+    loadNotes().then((local) => { if (alive) setData(local); }).catch(() => {});
+
+    // 身份就绪后再统一初始化草稿：此时用真实 myId 取值，避免 __me__ 中间态把草稿设空。
+    // effect 只跑一次（依赖 []），不再因 ids.myId 变化而重跑、重复覆盖。
+    (async () => {
+      try {
+        const v = await getIdentity();
+        if (!alive) return;
+        setIds(v);
+        const cloud = await syncNotesFromCloud(true).catch(() => null);
+        if (!alive) return;
+        const d: NotesData = cloud || await loadNotes().catch(() => ({ whispers: {}, wishes: [] }) as NotesData);
+        setData(d);
+        const mine = d.whispers[v.myId] || d.whispers['__me__'] || '';
+        if (!editingRef.current) setMyDraft(mine);
+      } catch {}
+    })();
+
+    const unsub = subscribeNotes(applyData);
     return () => { alive = false; try { unsub(); } catch {} };
-  }, [ids.myId]);
+  }, []);
 
   const { mine, theirs } = splitWhispers(data, ids.myId, ids.partnerId);
 
   const commitWhisper = async () => {
     const text = myDraft;
     editingRef.current = false;
-    try { setData(await setMyWhisper(data, text)); } catch {}
+    // 传已就绪的 myId：少一次 await，本地落库更早；卸载后 async 仍会跑完
+    const hint = ids.myId && ids.myId !== '__me__' ? ids.myId : undefined;
+    try { setData(await setMyWhisper(data, text, hint)); } catch {}
   };
 
   const commitWish = async () => {
