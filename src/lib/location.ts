@@ -29,7 +29,6 @@ import { publishSnapshotToWidgets } from './widgetBridge';
 import { showPersistentNotification } from './notifications';
 import { haversineDistance } from './geo';
 import { getMyMood } from './mood';
-import { checkAllAlerts } from './alerts';
 import { syncLiveActivityFromSnapshot } from './liveActivity';
 import type { LocationSample, PartnerSnapshot, StayRow, LocationRow, NetworkKind } from './types';
 import { encodeNetworkMood, decodeSpeed } from './types';
@@ -480,11 +479,11 @@ export async function handleLocationUpdate(sample: LocationSample): Promise<void
     const snapshot = buildSnapshot(loc, stay, meta.name, meta.emoji, myLoc);
     // 桌面小组件 / 锁屏 / 通知栏默认开启：不再受历史开关值影响
     await publishSnapshotToWidgets(snapshot);
+    // v64：通知只保留悄悄话，位置常驻通知改为极简保活内容（不再显示位置/停留）
     await showPersistentNotification(snapshot);
     // 同步更新 iOS 灵动岛（Live Activity），内部按设置开关与可用性判定
     void syncLiveActivityFromSnapshot(snapshot, settings);
-    // 提醒检测（失联/低电量/SOS/围栏），内部自行去重，不阻塞主流程
-    void checkAllAlerts(snapshot);
+    // v64：失联/低电量/SOS/围栏提醒已全部关闭，不再检测
   } catch (e) {
     console.warn('[同行] 刷新伴侣数据失败:', e);
   } finally {
@@ -572,7 +571,7 @@ export async function refreshPartnerSnapshot(): Promise<PartnerSnapshot | null> 
   ]);
   if (!loc) return null;
   const snapshot = buildSnapshot(loc, stay, meta.name, meta.emoji, myLoc);
-  void checkAllAlerts(snapshot);
+  // v64：提醒检测已关闭
   return snapshot;
 }
 
