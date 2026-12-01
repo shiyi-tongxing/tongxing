@@ -29,6 +29,7 @@ import {
 import {
   loadMeetings, syncMeetingsFromCloud, subscribeMeetings,
 } from '@/lib/meetings';
+import { watchHomeWhisper } from '@/lib/homeWhisper';
 
 export default function HomeScreen() {
   const {
@@ -42,6 +43,8 @@ export default function HomeScreen() {
   const [annivEmoji, setAnnivEmoji] = useState('💕');
   // 见面次数：首页显示次数摘要
   const [meetCount, setMeetCount] = useState(0);
+  // 对方今日悄悄话：标题下方速览，跨天自动清空
+  const [homeWhisper, setHomeWhisper] = useState('');
 
   // 根据「在一起日期 / 纪念日列表」算出首页摘要文案
   const computeAnniv = (together: string | null, list: Anniversary[]) => {
@@ -93,6 +96,12 @@ export default function HomeScreen() {
     void syncMeetingsFromCloud(true).then((d) => { if (alive && d) setMeetCount(d.meetings.length); }).catch(() => {});
     const unsub = subscribeMeetings((d) => { if (alive) setMeetCount(d.meetings.length); });
     return () => { alive = false; try { unsub(); } catch {} };
+  }, []);
+
+  // 对方今日悄悄话：新写实时上主页，跨天自动清空
+  React.useEffect(() => {
+    const unsub = watchHomeWhisper((text) => setHomeWhisper(text));
+    return () => unsub();
   }, []);
 
   const handleDiagnose = async () => {
@@ -156,6 +165,18 @@ export default function HomeScreen() {
             <Ionicons name="settings-outline" size={22} color={theme.colors.text} />
           </TouchableOpacity>
         </View>
+
+        {/* TA 今日悄悄话：标题下方速览，新写实时更新，跨天自动清空 */}
+        {!!homeWhisper && (
+          <TouchableOpacity style={styles.homeWhisperCard} onPress={() => router.push('/notes')} activeOpacity={0.85}>
+            <View style={styles.homeWhisperHead}>
+              <Text style={styles.homeWhisperLabel}>💌 TA 今日悄悄话</Text>
+              <Text style={styles.homeWhisperMore}>去回复 ›</Text>
+            </View>
+            <Text style={styles.homeWhisperText} numberOfLines={3}>{homeWhisper}</Text>
+            <Text style={styles.homeWhisperHint}>今天有效 · 过了 24 点自动清空</Text>
+          </TouchableOpacity>
+        )}
 
         {!partnerId ? (
           <View style={styles.pairCard}>
@@ -378,6 +399,12 @@ const styles = StyleSheet.create({
   },
   title: { fontSize: 30, fontWeight: '800', color: theme.colors.text },
   subtitle: { fontSize: theme.font.sm, color: theme.colors.textSub, marginTop: 2 },
+  homeWhisperCard: { backgroundColor: theme.colors.card, marginHorizontal: 16, marginTop: 14, borderRadius: theme.radius.md, padding: 16, borderWidth: 1, borderColor: '#FFD9E4', shadowColor: theme.colors.shadow, shadowOpacity: 1, shadowRadius: 8, elevation: 3 },
+  homeWhisperHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
+  homeWhisperLabel: { fontSize: theme.font.sm, fontWeight: '700', color: theme.colors.primary },
+  homeWhisperMore: { fontSize: theme.font.xs, color: theme.colors.textSub },
+  homeWhisperText: { fontSize: theme.font.md, color: theme.colors.text, lineHeight: 24 },
+  homeWhisperHint: { fontSize: 10, color: theme.colors.textSub, marginTop: 8, textAlign: 'right' },
   iconBtn: {
     width: 40,
     height: 40,
