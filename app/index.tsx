@@ -179,17 +179,6 @@ export default function HomeScreen() {
             <PartnerMap snapshot={snapshot} />
             <DistanceCard snapshot={snapshot} />
 
-            <TouchableOpacity style={[styles.momentsCard, styles.screenShareCard]} onPress={() => router.push('/screenShare')} activeOpacity={0.7}>
-              <View style={styles.momentsIcon}>
-                <Ionicons name="camera-outline" size={22} color={theme.colors.orange} />
-              </View>
-              <View style={styles.momentsText}>
-                <Text style={styles.momentsTitle}>实时截屏</Text>
-                <Text style={styles.momentsSub}>请求对方屏幕截图 · 安卓整屏 / iPhone 本 App 界面</Text>
-              </View>
-              <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
-            </TouchableOpacity>
-
             <View style={styles.quickRow}>
               <TouchableOpacity style={styles.quickCard} onPress={() => router.push('/stays')}>
                 <Ionicons name="time-outline" size={22} color={theme.colors.primary} />
@@ -240,6 +229,17 @@ export default function HomeScreen() {
                 <Text style={styles.momentsSub}>
                   {meetCount > 0 ? `你们已经见面 ${meetCount} 次 · 点开写趣事、看照片` : '靠近自动记录 · 写趣事、存照片'}
                 </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
+            </TouchableOpacity>
+
+            <TouchableOpacity style={[styles.momentsCard, styles.screenShareCard]} onPress={() => router.push('/screenShare')} activeOpacity={0.7}>
+              <View style={styles.momentsIcon}>
+                <Ionicons name="camera-outline" size={22} color={theme.colors.orange} />
+              </View>
+              <View style={styles.momentsText}>
+                <Text style={styles.momentsTitle}>实时截屏</Text>
+                <Text style={styles.momentsSub}>请求对方屏幕截图 · 安卓整屏 / iPhone 本 App 界面</Text>
               </View>
               <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
             </TouchableOpacity>
@@ -313,6 +313,10 @@ export default function HomeScreen() {
             <TouchableOpacity style={styles.extraBtn} onPress={() => router.push('/meetings')} activeOpacity={0.7}>
               <Text style={styles.extraEmoji}>💞</Text>
               <Text style={styles.extraText}>见面记录</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.extraBtn} onPress={() => router.push('/screenShare')} activeOpacity={0.7}>
+              <Text style={styles.extraEmoji}>📷</Text>
+              <Text style={styles.extraText}>实时截屏</Text>
             </TouchableOpacity>
           </View>
         </View>
