@@ -80,6 +80,19 @@ struct TongxingIslandLiveActivity: Widget {
                     }
                 }
 
+                // v64：TA 今日悄悄话（锁屏卡片上展示，只有内容时才占位）
+                if !context.state.whisperText.isEmpty {
+                    HStack(alignment: .top, spacing: 6) {
+                        Image(systemName: "envelope.heart.fill")
+                            .foregroundColor(pink)
+                            .font(.system(size: 13))
+                        Text(context.state.whisperText)
+                            .font(.caption)
+                            .foregroundColor(.white.opacity(0.92))
+                            .lineLimit(2)
+                    }
+                }
+
                 if !context.state.batteryText.isEmpty {
                     HStack(spacing: 5) {
                         Image(systemName: "battery.100percent")
@@ -136,26 +149,39 @@ struct TongxingIslandLiveActivity: Widget {
                             .lineLimit(1)
                     }
                 }
-                // 展开态 · 底：停留 / 心情 / 电量
+                // 展开态 · 底：停留 / 心情 / 电量 + TA 今日悄悄话
                 DynamicIslandExpandedRegion(.bottom) {
-                    HStack(spacing: 10) {
-                        if !context.state.stayText.isEmpty {
-                            Label(context.state.stayText, systemImage: "clock")
-                                .font(.caption2)
-                                .foregroundColor(.white.opacity(0.85))
-                                .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 10) {
+                            if !context.state.stayText.isEmpty {
+                                Label(context.state.stayText, systemImage: "clock")
+                                    .font(.caption2)
+                                    .foregroundColor(.white.opacity(0.85))
+                                    .lineLimit(1)
+                            }
+                            if !context.state.moodEmoji.isEmpty {
+                                Text("\(context.state.moodEmoji) \(context.state.moodText)")
+                                    .font(.caption2)
+                                    .foregroundColor(.white.opacity(0.85))
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            if !context.state.batteryText.isEmpty {
+                                Text(context.state.batteryText)
+                                    .font(.caption2)
+                                    .foregroundColor(.white.opacity(0.6))
+                            }
                         }
-                        if !context.state.moodEmoji.isEmpty {
-                            Text("\(context.state.moodEmoji) \(context.state.moodText)")
-                                .font(.caption2)
-                                .foregroundColor(.white.opacity(0.85))
-                                .lineLimit(1)
-                        }
-                        Spacer()
-                        if !context.state.batteryText.isEmpty {
-                            Text(context.state.batteryText)
-                                .font(.caption2)
-                                .foregroundColor(.white.opacity(0.6))
+                        if !context.state.whisperText.isEmpty {
+                            HStack(alignment: .top, spacing: 5) {
+                                Image(systemName: "envelope.heart.fill")
+                                    .foregroundColor(pink)
+                                    .font(.system(size: 11))
+                                Text(context.state.whisperText)
+                                    .font(.caption2)
+                                    .foregroundColor(.white.opacity(0.9))
+                                    .lineLimit(2)
+                            }
                         }
                     }
                 }
