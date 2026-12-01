@@ -11,8 +11,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   loadNotes, syncNotesFromCloud, subscribeNotes, getIdentity, splitWhispers,
 } from './notes';
+import { notifyIfNew } from './whisperNotify';
+import { refreshLiveActivityBackground } from './liveActivity';
 
 const KEY = 'tongxing.home-whisper.v1';
+/** 上一次用于锁屏卡片的可展示文本，仅在变化时重绘，避免每分钟无谓刷新 */
+let lastVisibleForLA: string | null = null;
 
 interface HomeWhisperRec {
   text: string;      // 今日展示的对方悄悄话
@@ -51,11 +55,19 @@ async function refresh(onChange: (text: string) => void): Promise<void> {
       // 对方写了新内容（正文变化）→ 记为今日悄悄话
       rec = { text: theirs, dayKey: today, lastText: theirs };
       await AsyncStorage.setItem(KEY, JSON.stringify(rec)).catch(() => {});
+      // v64：对方更新悄悄话 → 通知另一方（内部按开关与去重判断）
+      void notifyIfNew(theirs, ids.partnerName);
     }
 
     // 只有日期戳等于今天才展示；跨天（24 点后）自动清空
     const visible = rec.dayKey === dayKey() ? rec.text : '';
     onChange(visible);
+
+    // v64：悄悄话文案变化（新写 / 改写 / 跨天清空）才重绘锁屏卡片，避免每分钟空刷
+    if (visible !== lastVisibleForLA) {
+      lastVisibleForLA = visible;
+      void refreshLiveActivityBackground();
+    }
   } catch {
     // 出错不改变展示，避免闪掉
   }
