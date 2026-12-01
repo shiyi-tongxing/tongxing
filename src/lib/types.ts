@@ -174,7 +174,9 @@ export interface DisplaySettings {
   myName: string;
   myEmoji: string;
   dynamicIsland: boolean;     // iOS 灵动岛 / 锁屏实时活动显示
-  // 提醒开关
+  // v64：唯一保留的通知——对方更新悄悄话
+  whisperNotify: boolean;     // 对方写/改悄悄话时通知我
+  // 提醒开关（v64 起已停用，保留字段兼容旧设置）
   alertOnStale: boolean;      // 失联提醒
   alertOnLowBattery: boolean; // 低电量提醒
   alertOnGeofence: boolean;   // 到家/离开提醒
@@ -189,6 +191,7 @@ export const DEFAULT_SETTINGS: DisplaySettings = {
   shareMyLocation: true,
   enableGeocode: true,
   dynamicIsland: true,
+  whisperNotify: true,
   myName: '我',
   myEmoji: '❤️',
   alertOnStale: true,
