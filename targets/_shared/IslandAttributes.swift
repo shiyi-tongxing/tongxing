@@ -17,6 +17,8 @@ struct IslandAttributes: ActivityAttributes {
         var batteryText: String
         // 更新时间文案
         var timeText: String
+        // v64：TA 今日悄悄话（在锁屏/灵动岛卡片上展示，为空则不显示）
+        var whisperText: String
         var isLive: Bool
         // 自定义背景图版本号：图片变更后 +1，强制 Widget 重绘
         var bgVersion: Int
