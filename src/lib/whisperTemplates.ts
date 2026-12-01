@@ -2,7 +2,7 @@
  * 悄悄话模板库（v65）：多风格，一键写进纸条，每周自动更新。
  * 只限情侣两人之间私看：内容走原有悄悄话纸条通道，不上传模板本身。
  * 尺度说明：污污版为情侣间更直白火辣的暧昧调情，保持健康边界，不含露骨色情描写。
- * 每周更新：每个风格有 20 句话术池，按 ISO 周数确定性抽 10 句，每周一自动换一批。
+ * 每周更新：每个风格有 20 句话术池，每周只换 5 句（保留上周 5 句 + 换入 5 句新句），平滑轮换。
  */
 
 export interface TemplateSet {
@@ -210,15 +210,37 @@ function seededPick(pool: string[], seed: number, count: number): string[] {
   return arr.slice(0, Math.min(count, arr.length));
 }
 
+/** 绝对周序号（1970 起算），用于平滑轮换递推 */
+function absoluteWeek(d: Date): number {
+  const utc = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+  return Math.floor(utc / (7 * 86400000));
+}
+
 /**
- * 取本周（ISO 周）展示的模板：每个风格从 20 句池里抽 10 句。
- * 同一周内两端结果一致、反复调用不变；跨到新的一周自动换一批。
+ * 计算某绝对周展示的 10 句：从上一周的 10 句里保留 5 句，再从池子里换入 5 句新的。
+ * 从第 0 周确定性递推到目标周，因此「每次更新 5 条」且相邻两周恰好重叠 5 句。
+ * 同一周内两端结果一致、反复调用不变。
+ */
+function linesForWeek(pool: string[], weekNo: number, salt: number): string[] {
+  let cur = seededPick(pool, salt, 10);
+  for (let w = 1; w <= weekNo; w++) {
+    const keep = seededPick(cur, salt + w * 31, 5);
+    // 新句只从「上周完全没出现过的句子」里抽，确保相邻周恰好换 5 条、保留 5 条
+    const rest = pool.filter((x) => !cur.includes(x));
+    const fresh = seededPick(rest, salt + w * 131, 5);
+    cur = [...keep, ...fresh];
+  }
+  return cur;
+}
+
+/**
+ * 取本周展示的模板：每个风格每周只更新 5 条（保留 5 + 换入 5）。
  */
 export function getWeeklyTemplates(now: Date = new Date()): TemplateSet[] {
-  const seed = isoWeekSeed(now);
+  const weekNo = absoluteWeek(now);
   return TEMPLATE_SETS.map((set, idx) => ({
     ...set,
-    lines: seededPick(set.lines, seed + idx * 7919, 10),
+    lines: linesForWeek(set.lines, weekNo, 1000 + idx * 7919),
   }));
 }
 
