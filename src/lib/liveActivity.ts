@@ -4,16 +4,15 @@ import { MOOD_META, type PartnerSnapshot, type DisplaySettings } from './types';
 
 const BG_VERSION_KEY = 'tongxing.lockscreen.bgVersion';
 const HOME_WHISPER_KEY = 'tongxing.home-whisper.v1';
+/** 最近一次伴侣快照 + 展示设置：持久化后，后台唤醒（JS 上下文重建）也能重绘锁屏卡片 */
+const LAST_SNAP_KEY = 'tongxing.lockscreen.lastSnap.v1';
 
-/** 读取今日悄悄话（仅当天有效，跨天返回空），供锁屏卡片展示 */
-async function getTodayWhisperText(): Promise<string> {
+/** 读取对方悄悄话（长期保留、不按跨天清空），供锁屏卡片展示 */
+async function getPartnerWhisperText(): Promise<string> {
   try {
     const raw = await AsyncStorage.getItem(HOME_WHISPER_KEY);
     if (!raw) return '';
-    const rec = JSON.parse(raw) as { text?: string; dayKey?: string };
-    const d = new Date();
-    const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    if (rec?.dayKey !== today) return '';
+    const rec = JSON.parse(raw) as { text?: string };
     return String(rec?.text || '').trim();
   } catch {
     return '';
@@ -105,7 +104,7 @@ async function buildPayload(snap: PartnerSnapshot): Promise<Record<string, any>>
     moodText: moodMeta?.label ?? '',
     batteryText,
     timeText,
-    whisperText: await getTodayWhisperText(),
+    whisperText: await getPartnerWhisperText(),
     isLive: snap.isLive,
     bgVersion,
   };
@@ -116,9 +115,11 @@ export async function syncLiveActivityFromSnapshot(
   snap: PartnerSnapshot,
   settings: DisplaySettings,
 ): Promise<void> {
-  // 缓存最近快照与设置，供「选完背景图立即重绘」使用
+  // 缓存最近快照与设置，供「选完背景图立即重绘」和后台唤醒重绘使用
   lastSnap = snap;
   lastSettings = settings;
+  // 持久化：后台唤醒时 JS 内存缓存为空，需要从这里恢复才能重绘锁屏
+  try { void AsyncStorage.setItem(LAST_SNAP_KEY, JSON.stringify({ snap, settings })); } catch {}
   const b = getBridge();
   if (!b) return;
   if (!settings.dynamicIsland) {
@@ -142,10 +143,25 @@ export async function syncLiveActivityFromSnapshot(
  */
 export async function refreshLiveActivityBackground(): Promise<void> {
   const b = getBridge();
-  if (!b || !lastSnap || !lastSettings) return;
-  if (!lastSettings.dynamicIsland) return;
+  if (!b) return;
+  // 前台内存缓存优先；后台唤醒时为空，则从持久化快照恢复
+  let snap = lastSnap;
+  let settings = lastSettings;
+  if (!snap || !settings) {
+    try {
+      const raw = await AsyncStorage.getItem(LAST_SNAP_KEY);
+      if (raw) {
+        const cached = JSON.parse(raw) as { snap?: PartnerSnapshot; settings?: DisplaySettings };
+        snap = cached.snap || null;
+        settings = cached.settings || null;
+        lastSnap = snap;
+        lastSettings = settings;
+      }
+    } catch {}
+  }
+  if (!snap || !settings || !settings.dynamicIsland) return;
   try {
-    const payload = await buildPayload(lastSnap);
+    const payload = await buildPayload(snap);
     await b.startOrUpdate(JSON.stringify(payload));
   } catch (e) {
     console.warn('[同行] 锁屏背景刷新失败:', e);
