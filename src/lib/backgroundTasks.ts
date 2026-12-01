@@ -9,11 +9,14 @@ import * as BackgroundFetch from 'expo-background-fetch';
 import * as TaskManager from 'expo-task-manager';
 import { Platform } from 'react-native';
 import { checkWhisperUpdate } from './whisperNotify';
+import { syncWhisperForLockScreen } from './homeWhisper';
 
 const TASK_NAME = 'tongxing-whisper-check';
 
 TaskManager.defineTask(TASK_NAME, async () => {
   try {
+    // 对方改写悄悄话时：发通知 + 更新速览记录 + 重绘 iPhone 锁屏卡片（文案变化才重绘）
+    await syncWhisperForLockScreen();
     const notified = await checkWhisperUpdate();
     return notified ? BackgroundFetch.BackgroundFetchResult.NewData : BackgroundFetch.BackgroundFetchResult.NoData;
   } catch {
