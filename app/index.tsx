@@ -43,7 +43,7 @@ export default function HomeScreen() {
   const [annivEmoji, setAnnivEmoji] = useState('💕');
   // 见面次数：首页显示次数摘要
   const [meetCount, setMeetCount] = useState(0);
-  // 对方今日悄悄话：标题下方速览，跨天自动清空
+  // 对方悄悄话：标题下方速览，对方改写实时更新、长期显示
   const [homeWhisper, setHomeWhisper] = useState('');
 
   // 根据「在一起日期 / 纪念日列表」算出首页摘要文案
@@ -98,7 +98,7 @@ export default function HomeScreen() {
     return () => { alive = false; try { unsub(); } catch {} };
   }, []);
 
-  // 对方今日悄悄话：新写实时上主页，跨天自动清空
+  // 对方悄悄话：改写实时上主页，长期显示不清空
   React.useEffect(() => {
     const unsub = watchHomeWhisper((text) => setHomeWhisper(text));
     return () => unsub();
@@ -166,15 +166,15 @@ export default function HomeScreen() {
           </TouchableOpacity>
         </View>
 
-        {/* TA 今日悄悄话：标题下方速览，新写实时更新，跨天自动清空 */}
+        {/* TA 的悄悄话：标题下方速览，对方改写实时更新，长期显示 */}
         {!!homeWhisper && (
           <TouchableOpacity style={styles.homeWhisperCard} onPress={() => router.push('/notes')} activeOpacity={0.85}>
             <View style={styles.homeWhisperHead}>
-              <Text style={styles.homeWhisperLabel}>💌 TA 今日悄悄话</Text>
+              <Text style={styles.homeWhisperLabel}>💌 TA 的悄悄话</Text>
               <Text style={styles.homeWhisperMore}>去回复 ›</Text>
             </View>
             <Text style={styles.homeWhisperText} numberOfLines={3}>{homeWhisper}</Text>
-            <Text style={styles.homeWhisperHint}>今天有效 · 过了 24 点自动清空</Text>
+            <Text style={styles.homeWhisperHint}>对方更新后自动同步 · 会一直显示</Text>
           </TouchableOpacity>
         )}
 
