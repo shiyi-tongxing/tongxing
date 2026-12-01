@@ -89,16 +89,23 @@ export async function runDiagnose(): Promise<DiagResult> {
     fgStatus = '读取失败';
   }
 
-  // —— 定位服务总开关 / provider 状态（荣耀机取不到坐标的根因排查）——
+  // —— 定位服务总开关 / provider 状态 ——
+  // 注意：getProviderStatusAsync 的 gpsAvailable / networkAvailable 是 Android 专属字段，
+  // 在 iOS 上恒为 false，照搬会误报「GPS=不可用 ✗ / 网络定位=不可用 ✗」红叉（iPhone 必现）。
+  // iOS 上只显示系统定位服务总开关，真实定位能力以①取定位自检的精度为准（如 ±7m 即 GPS 级）。
   let providerInfo = '未知';
   try {
     const st = await Location.getProviderStatusAsync();
-    const parts = [
-      `定位服务总开关=${st.locationServicesEnabled ? '开' : '关 ✗'}`,
-      `GPS=${st.gpsAvailable ? '可用' : '不可用 ✗'}`,
-      `网络定位=${(st as any).networkAvailable ? '可用' : '不可用 ✗'}`,
-    ];
-    providerInfo = parts.join(' / ');
+    if (Platform.OS === 'ios') {
+      providerInfo = `定位服务总开关=${st.locationServicesEnabled ? '开 ✓' : '关 ✗（系统设置→隐私与安全性→定位服务）'}`;
+    } else {
+      const parts = [
+        `定位服务总开关=${st.locationServicesEnabled ? '开' : '关 ✗'}`,
+        `GPS=${st.gpsAvailable ? '可用' : '不可用 ✗'}`,
+        `网络定位=${(st as any).networkAvailable ? '可用' : '不可用 ✗'}`,
+      ];
+      providerInfo = parts.join(' / ');
+    }
   } catch (e) {
     providerInfo = '读取失败：' + (e instanceof Error ? e.message : String(e));
   }
