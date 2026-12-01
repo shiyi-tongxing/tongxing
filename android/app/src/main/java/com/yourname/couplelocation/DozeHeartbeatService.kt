@@ -117,9 +117,8 @@ class DozeHeartbeatService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_HEARTBEAT) {
-            // kick 路径：直接执行一次（Alarm 路径走 receiver）
-            acquireWakeLock()
-            try { heartbeatOnce(applicationContext) } finally { releaseWakeLock() }
+            // kick 路径：直接执行一次（Alarm 路径走 receiver）。WakeLock 由 heartbeatOnce 统一持有/释放
+            heartbeatOnce(applicationContext)
         } else {
             scheduleNext()
         }
