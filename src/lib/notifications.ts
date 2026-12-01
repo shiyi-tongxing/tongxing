@@ -1,7 +1,6 @@
 import * as Notifications from 'expo-notifications';
 import * as Device from 'expo-device';
 import { Platform } from 'react-native';
-import { formatDuration } from './geo';
 import type { PartnerSnapshot } from './types';
 
 /** 常驻通知的固定 ID，重复 schedule 同一个 ID 即更新内容 */
@@ -44,18 +43,21 @@ async function configureChannel(): Promise<void> {
   });
 }
 
-/** 显示 / 刷新常驻通知。iOS 系统不允许真正不可清除的通知，以桌面小组件为主。 */
-export async function showPersistentNotification(snapshot: PartnerSnapshot): Promise<void> {
-  const place = snapshot.placeName ?? '位置未知';
-  const stay = snapshot.staySeconds >= 60 ? ` · 已停留 ${formatDuration(snapshot.staySeconds)}` : '';
+/**
+ * 显示 / 刷新常驻通知。
+ * v64：用户要求通知只保留悄悄话——这条常驻通知不再显示位置/停留等任何内容，
+ * 仅用极简文案占位，目的是维持安卓前台服务的通知（系统强制，去掉会削弱后台保活）。
+ * 真正的状态查看走桌面小组件 / 锁屏卡片；位置更新不发任何通知。
+ */
+export async function showPersistentNotification(_snapshot: PartnerSnapshot): Promise<void> {
   await Notifications.scheduleNotificationAsync({
     identifier: PERSISTENT_NOTIFICATION_ID,
     content: {
-      title: `${snapshot.avatarEmoji} ${snapshot.name}此刻在`,
-      body: `${place}${stay}`,
+      title: '同行',
+      body: '后台运行中 · 点开查看',
       sound: false,
       categoryIdentifier: 'couple-location',
-      data: { type: 'couple-location', latitude: snapshot.latitude, longitude: snapshot.longitude },
+      data: { type: 'couple-location' },
     },
     trigger: null,
   });
