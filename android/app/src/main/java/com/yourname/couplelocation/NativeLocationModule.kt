@@ -2,7 +2,9 @@ package com.yourname.couplelocation
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -31,6 +33,43 @@ class NativeLocationModule(private val ctx: ReactApplicationContext) : ReactCont
     override fun getName(): String = "NativeLocation"
 
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    init {
+        // 把 ReactContext 注入前台服务，供其把后台定位坐标回传 JS
+        LocationForegroundService.reactContext = ctx
+    }
+
+    /** 启动真·后台持续定位前台服务（绕开 GMS，常驻通知保活） */
+    @ReactMethod
+    fun startForegroundService(minTimeMs: Double, minDistanceM: Double) {
+        try {
+            val i = Intent(ctx, LocationForegroundService::class.java)
+            i.putExtra(LocationForegroundService.EXTRA_MIN_TIME, minTimeMs.toLong().coerceIn(1000, 300000))
+            i.putExtra(LocationForegroundService.EXTRA_MIN_DIST, minDistanceM.toFloat().coerceAtLeast(0f))
+            if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i)
+            else ctx.startService(i)
+            // v60：定位开启时同步拉起 Doze 穿透心跳，静止/锁屏也能持续上报
+            DozeHeartbeatService.start(ctx)
+        } catch (e: Exception) {
+            android.util.Log.w("NativeLocation", "startForegroundService failed: ${e.message}")
+        }
+    }
+
+    /** 停止后台前台服务 */
+    @ReactMethod
+    fun stopForegroundService() {
+        try {
+            ctx.stopService(Intent(ctx, LocationForegroundService::class.java))
+            // v60：定位关闭时一并停止心跳（截屏服务若仍需，可由其自行启动）
+            DozeHeartbeatService.stop(ctx)
+        } catch (_: Exception) {}
+    }
+
+    /** 后台前台服务是否在运行 */
+    @ReactMethod
+    fun isForegroundServiceRunning(promise: Promise) {
+        promise.resolve(LocationForegroundService.isRunning)
+    }
 
     companion object {
         const val EVENT_LOCATION_CHANGED = "NativeLocationChanged"
