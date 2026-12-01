@@ -14,12 +14,14 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 
 /**
- * 媒体投影前台服务（Android 14+ 强制要求）。
+ * 媒体投影前台服务（Android 14+ 强制要求）+ v53 常驻轮询引擎。
  *
- * 关键修复：isRunning 只有在 startForeground 真正成功之后才置 true。
- * 旧实现在 onStartCommand 里无条件置 true，而 onCreate 里 startForeground 的异常被吞掉——
- * 一旦 startForeground 实际失败（通知渠道/权限/ROM 限制），服务并未真正进入前台，
- * 系统检测到「前台服务超时未调用 startForeground」会直接杀进程，表现就是截屏瞬间闪退。
+ * 关键修复：isRunning 只有在 startForeground 真正成功之后才置 true，
+ * 否则 startForeground 实际失败时系统会因「前台服务超时未调用 startForeground」杀进程（闪退）。
+ *
+ * v53：新增常驻轮询线程——每 6 秒查一次云端 pending 截屏请求，
+ * 若对方是我伴侣且本机已开启共享，则直接截屏→上传→回执，全程不依赖 JS 层（ReactContext）。
+ * 这就是「对方不点开 App 也能自动回传截图」的实现。
  */
 class ScreenCaptureService : Service() {
 
@@ -28,6 +30,92 @@ class ScreenCaptureService : Service() {
         const val NOTIF_ID = 20241129
         @Volatile var isRunning = false
         @Volatile var startError = ""
+        @Volatile private var polling = false
+        private const val POLL_INTERVAL_MS = 6000L
+
+        /** JS 通知「有授权了/配置更新了」时主动踢一次轮询，立即生效 */
+        fun kick(ctx: Context) {
+            if (isRunning) Thread { pollOnce(ctx.applicationContext) }.start()
+        }
+
+        private fun startPolling(ctx: Context) {
+            if (polling) return
+            polling = true
+            Thread {
+                SupabaseApi.log(ctx, "轮询服务启动")
+                while (polling) {
+                    try {
+                        pollOnce(ctx)
+                    } catch (e: Throwable) {
+                        SupabaseApi.log(ctx, "轮询异常: ${e.message}")
+                    }
+                    try { Thread.sleep(POLL_INTERVAL_MS) } catch (_: InterruptedException) { break }
+                }
+                SupabaseApi.log(ctx, "轮询服务停止")
+            }.start()
+        }
+
+        private fun stopPolling() { polling = false }
+
+        /** 单次轮询：鉴权 → 查请求 → 逐个处理（v60 改为 public，供 Doze 心跳服务穿透唤醒后调用） */
+        fun pollOnce(ctx: Context) {
+            NativeConfig.reload(ctx)
+            if (!NativeConfig.isReady()) {
+                SupabaseApi.log(ctx, "轮询跳过：配置未就绪（App 尚未登录同步）")
+                return
+            }
+            // 无授权凭证就直接跳过，不打扰用户
+            if (ScreenCaptureModule.sharedProjection() == null &&
+                ScreenCaptureModule.sharedResultData() == null &&
+                !ScreenCaptureModule.restoreShared(ctx)
+            ) {
+                SupabaseApi.log(ctx, "轮询跳过：无截屏授权凭证")
+                return
+            }
+            if (!SupabaseApi.ensureFreshToken(ctx)) {
+                SupabaseApi.log(ctx, "轮询跳过：token 续期失败")
+                return
+            }
+
+            val reqs = SupabaseApi.fetchPendingRequests(ctx)
+            if (reqs.isEmpty()) return
+
+            for (req in reqs) {
+                // 只处理伴侣发来的请求，避免误触
+                if (req.requesterId != NativeConfig.partnerId) continue
+
+                // 本机总开关关闭 → 明确拒绝，避免对方干等
+                if (!NativeConfig.enabled) {
+                    SupabaseApi.respond(ctx, req.id, "declined", "对方未开启截屏共享")
+                    SupabaseApi.log(ctx, "拒绝请求（开关关闭）${req.id}")
+                    continue
+                }
+
+                SupabaseApi.log(ctx, "收到请求 ${req.id}，开始截屏")
+                val jpeg = NativeCapture.captureJpeg(ctx)
+                if (jpeg == null || jpeg.isEmpty()) {
+                    SupabaseApi.respond(
+                        ctx, req.id, "declined",
+                        "截屏授权已失效（手机重启或进程被清理），请让对方打开 App 点「去授权」一次",
+                    )
+                    SupabaseApi.log(ctx, "截屏失败，已回执拒绝原因")
+                    continue
+                }
+                val path = SupabaseApi.uploadShot(ctx, jpeg)
+                if (path == null) {
+                    SupabaseApi.respond(ctx, req.id, "declined", "截图上传失败，请检查网络")
+                    SupabaseApi.log(ctx, "上传失败，已回执")
+                    continue
+                }
+                if (!SupabaseApi.sendShot(ctx, path, req)) {
+                    SupabaseApi.respond(ctx, req.id, "declined", "截图记录写入失败")
+                    SupabaseApi.log(ctx, "写记录失败，已回执")
+                    continue
+                }
+                SupabaseApi.respond(ctx, req.id, "accepted")
+                SupabaseApi.log(ctx, "截屏回传成功 ${req.id}")
+            }
+        }
     }
 
     override fun onCreate() {
@@ -44,28 +132,25 @@ class ScreenCaptureService : Service() {
                 @Suppress("DEPRECATION")
                 startForeground(NOTIF_ID, buildNotification())
             }
-            // 只有真正进入前台后才标记就绪
             isRunning = true
+            // 真正进入前台后才启动轮询线程
+            startPolling(applicationContext)
         } catch (e: Throwable) {
             startError = "FGS_START_FAIL: " + (e.message ?: "前台服务启动失败")
             isRunning = false
-            // 关键：startForeground 失败必须主动停掉服务，否则系统会因「前台服务未调用
-            // startForeground」而杀掉整个进程（闪退）。
             try { stopSelf() } catch (_: Exception) {}
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // 就绪状态在 onCreate 的 startForeground 成功后已设置，这里不再无条件置 true。
-        // v52：改 START_STICKY —— 服务被系统回收后自动重建，配合常驻通知保活进程，
-        // 让 MediaProjection 投影对象（存于进程内存）尽量一直存活，避免每次截屏都要重新授权。
+        // START_STICKY：服务被系统回收后自动重建，配合常驻通知保活进程
         return START_STICKY
     }
 
     private fun createChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val ch = NotificationChannel(CHANNEL_ID, "截屏共享", NotificationManager.IMPORTANCE_LOW)
-            ch.description = "同行正在截取屏幕并发送给伴侣"
+            ch.description = "同行正在后台监听截屏请求并自动回传"
             ch.setSound(null, null)
             ch.enableVibration(false)
             getSystemService(NotificationManager::class.java)?.createNotificationChannel(ch)
@@ -82,7 +167,7 @@ class ScreenCaptureService : Service() {
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.notification_icon)
             .setContentTitle("同行截屏共享已就绪")
-            .setContentText("保持后台运行，对方请求时可自动截屏；点此打开")
+            .setContentText("后台自动响应对方的截屏请求；点此打开")
             .setOngoing(true)
             .setAutoCancel(false)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -93,6 +178,7 @@ class ScreenCaptureService : Service() {
 
     override fun onDestroy() {
         isRunning = false
+        stopPolling()
         super.onDestroy()
     }
 
