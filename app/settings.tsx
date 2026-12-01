@@ -20,6 +20,7 @@ import { updateMyProfile, unpair } from '@/lib/supabase';
 import { clearPartnerSession } from '@/lib/session';
 import { clearWidgetData } from '@/lib/widgetBridge';
 import { requestNotificationPermission } from '@/lib/notifications';
+import { baselineWhisper } from '@/lib/whisperNotify';
 import { isLiveActivityAvailable, syncLiveActivity } from '@/lib/liveActivity';
 import {
   setTransparentBg,
@@ -103,6 +104,20 @@ export default function SettingsScreen() {
 
   const toggle = async (key: keyof typeof settings, value: boolean) => {
     await patchSettings({ [key]: value });
+    await reloadSettings();
+  };
+
+  // 悄悄话通知：开启时申请权限并把当前内容记为基线（不把历史内容当新消息弹）
+  const toggleWhisperNotify = async (value: boolean) => {
+    if (value) {
+      const ok = await requestNotificationPermission();
+      if (!ok) {
+        Alert.alert('需要通知权限', '请在系统设置里允许「同行」发送通知，才能收到悄悄话提醒。');
+        return;
+      }
+      await baselineWhisper();
+    }
+    await patchSettings({ whisperNotify: value });
     await reloadSettings();
   };
 
@@ -216,36 +231,17 @@ export default function SettingsScreen() {
           <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
         </TouchableOpacity>
 
-        <Text style={styles.section}>安全提醒</Text>
+        <Text style={styles.section}>通知</Text>
         <SettingSwitch
-          icon="warning-outline"
-          title="失联提醒"
-          desc="TA 的位置超过设定时间没更新时通知你"
-          value={settings.alertOnStale}
-          onChange={(v) => toggle('alertOnStale', v)}
+          icon="chatbubble-outline"
+          title="悄悄话通知"
+          desc="TA 写了新的悄悄话时通知你（唯一保留的通知）"
+          value={settings.whisperNotify}
+          onChange={(v) => toggleWhisperNotify(v)}
         />
-        <SettingSwitch
-          icon="battery-dead-outline"
-          title="低电量提醒"
-          desc="TA 手机电量过低时通知你，提前知道可能失联"
-          value={settings.alertOnLowBattery}
-          onChange={(v) => toggle('alertOnLowBattery', v)}
-        />
-        <SettingSwitch
-          icon="home-outline"
-          title="到家 / 离开提醒"
-          desc="TA 进出你设置的常用地点时通知你"
-          value={settings.alertOnGeofence}
-          onChange={(v) => toggle('alertOnGeofence', v)}
-        />
-        <TouchableOpacity style={styles.rowButton} onPress={() => router.push('/geofences')}>
-          <Ionicons name="location-outline" size={20} color={theme.colors.primary} />
-          <View style={styles.rowButtonText}>
-            <Text style={styles.rowButtonTitle}>管理常用地点</Text>
-            <Text style={styles.rowButtonSub}>把 TA 当前位置设为家、公司等，进出自动提醒</Text>
-          </View>
-          <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
-        </TouchableOpacity>
+        <Text style={styles.notifyNote}>
+          为不打扰你，位置更新、停留、失联、电量等提醒已全部关闭。悄悄话通知由 APP 在后台定时检测，iPhone 上会有几分钟延迟（免费侧载无法使用系统推送）。
+        </Text>
 
         <TouchableOpacity style={styles.rowButton} onPress={() => router.push('/screenShare')}>
           <Ionicons name="camera-outline" size={20} color={theme.colors.orange} />
@@ -314,6 +310,7 @@ const styles = StyleSheet.create({
   back: { width: 44, alignItems: 'center' },
   title: { fontSize: theme.font.lg, fontWeight: '700', color: theme.colors.text },
   section: { fontSize: theme.font.sm, fontWeight: '700', color: theme.colors.primary, marginHorizontal: 18, marginTop: 20, marginBottom: 8 },
+  notifyNote: { fontSize: 11, color: theme.colors.textSub, lineHeight: 17, marginHorizontal: 22, marginTop: 6, marginBottom: 4 },
   infoCard: {
     flexDirection: 'row', alignItems: 'flex-start',
     backgroundColor: theme.colors.primaryLight, borderRadius: theme.radius.md,
