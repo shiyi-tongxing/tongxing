@@ -151,6 +151,8 @@ class LiveActivityBridge: NSObject {
     let moodText = (obj["moodText"] as? String) ?? ""
     let battery = (obj["batteryText"] as? String) ?? ""
     let time = (obj["timeText"] as? String) ?? ""
+    // v64：对方今日悄悄话（锁屏/灵动岛卡片展示，为空则不显示）
+    let whisper = (obj["whisperText"] as? String) ?? ""
     let live = (obj["isLive"] as? Bool) ?? true
     let bgVersion = (obj["bgVersion"] as? Int) ?? 0
     // 背景图随 ContentState 传给 Widget（绕开 App Group）。bgVersion=0 时强制不带图。
@@ -166,6 +168,7 @@ class LiveActivityBridge: NSObject {
       moodText: moodText,
       batteryText: battery,
       timeText: time,
+      whisperText: whisper,
       isLive: live,
       bgVersion: bgVersion,
       bgBase64: bgBase64
