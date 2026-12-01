@@ -113,7 +113,7 @@ export default function NotesScreen() {
           <TouchableOpacity style={styles.tplHead} onPress={() => setShowTemplates((v) => !v)} activeOpacity={0.8}>
             <View style={styles.tplHeadLeft}>
               <Text style={styles.tplTitle}>🎀 悄悄话模板</Text>
-              <Text style={styles.tplSub}>{weekLabel} · 每周一自动更新 · 挑一句改成你的</Text>
+              <Text style={styles.tplSub}>{weekLabel} · 每周更新 5 条 · 挑一句改成你的</Text>
             </View>
             <Ionicons name={showTemplates ? 'chevron-up' : 'chevron-down'} size={20} color={theme.colors.primary} />
           </TouchableOpacity>
