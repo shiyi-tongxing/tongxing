@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   SafeAreaView, ScrollView, StyleSheet, View, Text, TouchableOpacity,
   TextInput, Alert,
@@ -26,6 +26,8 @@ export default function NotesScreen() {
   const [weekLabel] = useState(() => getWeekLabel());
   const [showTemplates, setShowTemplates] = useState(false);
   const [templateKey, setTemplateKey] = useState(weeklySets[0].key);
+  // 用户是否正在编辑我的纸条：编辑期间不允许云端回传覆盖输入框（防竞态丢字）
+  const editingRef = useRef(false);
 
   useEffect(() => {
     let alive = true;
@@ -35,10 +37,12 @@ export default function NotesScreen() {
       setData(d);
       const id = ids.myId;
       const mine = d.whispers[id] || d.whispers['__me__'] || '';
-      setMyDraft(mine);
+      // 正在编辑我的纸条时，保留用户当前输入，只用云端更新对方内容等其它数据
+      if (!editingRef.current) setMyDraft(mine);
     };
     loadNotes().then(apply).catch(() => {});
-    void syncNotesFromCloud().then((d) => { if (d) apply(d); }).catch(() => {});
+    // 首次进入强制拉云端最新（绕过 2 秒写保护），之后订阅走实时
+    void syncNotesFromCloud(true).then((d) => { if (d) apply(d); }).catch(() => {});
     const unsub = subscribeNotes(apply);
     return () => { alive = false; try { unsub(); } catch {} };
   }, [ids.myId]);
@@ -46,7 +50,9 @@ export default function NotesScreen() {
   const { mine, theirs } = splitWhispers(data, ids.myId, ids.partnerId);
 
   const commitWhisper = async () => {
-    try { setData(await setMyWhisper(data, myDraft)); } catch {}
+    const text = myDraft;
+    editingRef.current = false;
+    try { setData(await setMyWhisper(data, text)); } catch {}
   };
 
   const commitWish = async () => {
@@ -74,7 +80,11 @@ export default function NotesScreen() {
     <SafeAreaView style={styles.safe}>
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.back}>
+          <TouchableOpacity onPress={() => {
+            // 返回前先保存草稿，避免正在输入时直接退出导致悄悄话丢失
+            if (myDraft !== mine) void commitWhisper();
+            router.back();
+          }} style={styles.back}>
             <Ionicons name="chevron-back" size={24} color={theme.colors.text} />
           </TouchableOpacity>
           <Text style={styles.title}>我想对你说</Text>
@@ -98,7 +108,7 @@ export default function NotesScreen() {
             </TouchableOpacity>
             <TouchableOpacity
               style={[styles.quoteBtn, styles.quoteBtnSolid]}
-              onPress={() => setMyDraft((prev) => (prev ? `${prev.trimEnd()}\n${quote.text}` : quote.text))}
+              onPress={() => { editingRef.current = true; setMyDraft((prev) => (prev ? `${prev.trimEnd()}\n${quote.text}` : quote.text)); }}
               activeOpacity={0.7}
             >
               <Ionicons name="create-outline" size={15} color="#fff" />
@@ -144,6 +154,7 @@ export default function NotesScreen() {
                         key={i}
                         style={styles.tplLine}
                         onPress={() => {
+                          editingRef.current = true;
                           setMyDraft((prev) => (prev ? `${prev.trimEnd()}\n${line}` : line));
                           setShowTemplates(false);
                         }}
@@ -167,7 +178,7 @@ export default function NotesScreen() {
           <TextInput
             style={styles.paperInput}
             value={myDraft}
-            onChangeText={setMyDraft}
+            onChangeText={(t) => { editingRef.current = true; setMyDraft(t); }}
             onBlur={() => { if (myDraft !== mine) void commitWhisper(); }}
             placeholder="写下只属于你们两个人的话…"
             placeholderTextColor={theme.colors.textSub}
