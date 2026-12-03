@@ -103,14 +103,23 @@ export function getEntry(data: DailyLogData, date: string): DayEntry {
 
 // 竞态保护：本地刚写入后的短时间内，忽略 realtime 回传的云端覆盖，
 // 避免「写完 → realtime 拉到尚未落库的旧数据 → 把新记录冲掉」。
+// v75：从 2 秒延长到 10 秒——云端 RPC 写入 + realtime 回传常有数秒延迟，
+// 2 秒窗口太短，用户切换日期/切页面时 force 同步会把刚填的内容冲掉。
 let lastLocalWriteAt = 0;
+const CLOUD_GUARD_MS = 10_000;
 
 export async function saveDailyLog(data: DailyLogData): Promise<void> {
   const clean = sanitize(data);
   lastLocalWriteAt = Date.now();
+  // 本地先落盘，保证 UI 与刷新页面绝不丢数据
   await AsyncStorage.setItem(KEY, JSON.stringify(clean));
-  // 等待云端写入完成（而非 fire-and-forget），让 realtime 推送的是最新内容
-  try { await saveCoupleDailyLog(clean as unknown as Record<string, unknown>); } catch {}
+  // 云端写入：await 完成。失败时把保护窗口拉到最长，防止稍后的同步把本地新内容冲掉。
+  try {
+    const ok = await saveCoupleDailyLog(clean as unknown as Record<string, unknown>);
+    if (ok === false) lastLocalWriteAt = Date.now() + 60_000; // 云端失败：60 秒内不允许云端覆盖本地
+  } catch {
+    lastLocalWriteAt = Date.now() + 60_000;
+  }
 }
 
 export async function updateDay(data: DailyLogData, date: string, patch: Partial<DayEntry>): Promise<DailyLogData> {
@@ -129,16 +138,21 @@ export async function updateCycle(data: DailyLogData, settings: CycleSettings): 
 }
 
 export async function syncDailyLogFromCloud(force = false): Promise<DailyLogData | null> {
-  // 本地刚写入 2 秒内跳过云端覆盖，避免竞态把新记录冲掉。
-  // 但 App 首次进入的主动同步不受此限制（由调用方传 force=true）。
-  if (!force && Date.now() - lastLocalWriteAt < 2000) return null;
+  // 本地刚写入后的一段时间内跳过云端覆盖，避免竞态把新记录冲掉。
+  // force=true 只用于「App 冷启动首次拉取」，且仍受写入保护约束——
+  // 否则用户切换日期/切页面时的 force 同步会把刚填的内容冲掉（v75 核心修复）。
+  if (Date.now() - lastLocalWriteAt < CLOUD_GUARD_MS) return null;
   const remote = await getCoupleDailyLog();
   if (!remote) return null;
   // 云端返回 { data:{days,settings}, updated_at }，真正的记录在 remote.data 里。
-  // 之前误传整个 remote 给 sanitize，导致读不到 days/settings → 拉回来变空数据，
-  // realtime 订阅触发后把本地刚存的新记录覆盖掉（用户看到「几秒就没了」）。
   const payload = (remote.data && typeof remote.data === 'object') ? remote.data : remote;
   const clean = sanitize(payload);
+  const local = await loadDailyLog();
+  // 合并保护：云端若为空（对方还没写 / 云端写入失败）但本地有记录，
+  // 保留本地 days，绝不用空云端把本地清空。
+  if (Object.keys(clean.days).length === 0 && Object.keys(local.days).length > 0) {
+    clean.days = local.days;
+  }
   await AsyncStorage.setItem(KEY, JSON.stringify(clean));
   return clean;
 }

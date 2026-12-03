@@ -1,8 +1,20 @@
 import { NativeModules, Platform } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { WIDGET_SNAPSHOT_KEY } from './config';
 import { getWidgetBridge } from './settings';
 import { formatDuration } from './geo';
 import type { PartnerSnapshot } from './types';
+
+/** 主页速览的对方悄悄话（homeWhisper 写入），桌面小组件也显示它 */
+const HOME_WHISPER_KEY = 'tongxing.home-whisper.v1';
+async function getWhisperForWidget(): Promise<string> {
+  try {
+    const raw = await AsyncStorage.getItem(HOME_WHISPER_KEY);
+    if (!raw) return '';
+    const rec = JSON.parse(raw) as { text?: string };
+    return String(rec?.text || '').trim();
+  } catch { return ''; }
+}
 
 /**
  * 与原生小组件通信的统一入口。
@@ -15,6 +27,8 @@ export async function publishSnapshotToWidgets(snapshot: PartnerSnapshot): Promi
   const bridge = getWidgetBridge();
   if (!bridge) return;
 
+  // v75：桌面小组件也显示对方悄悄话（与 iOS 锁屏卡片同源）
+  const whisperText = await getWhisperForWidget();
   const payload = {
     ...snapshot,
     placeText: snapshot.placeName ?? '位置未知',
@@ -23,6 +37,7 @@ export async function publishSnapshotToWidgets(snapshot: PartnerSnapshot): Promi
       hour: '2-digit',
       minute: '2-digit',
     }),
+    whisperText,
     updatedAt: snapshot.updatedAt,
   };
 
@@ -36,6 +51,22 @@ export async function publishSnapshotToWidgets(snapshot: PartnerSnapshot): Promi
   } catch (e) {
     console.warn('[同行] 小组件刷新失败:', e);
   }
+}
+
+/**
+ * 悄悄话更新时单独刷新桌面小组件（v75）。
+ * 直接从 SharedPreferences 取现有快照，补上最新 whisperText 再写回并刷新，
+ * 不必等下一次定位上报。iOS 端 bridge 无实现则静默降级。
+ */
+export async function refreshWidgetsForWhisper(whisperText: string): Promise<void> {
+  const bridge = getWidgetBridge();
+  if (!bridge) return;
+  try {
+    const raw = await bridge.readSnapshot?.().catch(() => null);
+    const base = (raw ? JSON.parse(raw) : {}) as Record<string, unknown>;
+    await bridge.writeSnapshot?.(JSON.stringify({ ...base, whisperText }));
+    await bridge.refreshWidgets?.();
+  } catch {}
 }
 
 /** 读取共享存储里的快照（用于原生小组件调试） */

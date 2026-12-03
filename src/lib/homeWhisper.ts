@@ -13,6 +13,7 @@ import {
 } from './notes';
 import { notifyIfNew } from './whisperNotify';
 import { refreshLiveActivityBackground } from './liveActivity';
+import { refreshWidgetsForWhisper } from './widgetBridge';
 
 const KEY = 'tongxing.home-whisper.v1';
 /** 上一次用于锁屏卡片的可展示文本，仅在变化时重绘，避免每分钟无谓刷新 */
@@ -63,10 +64,12 @@ export async function refreshHomeWhisper(onChange: (text: string) => void): Prom
     const visible = rec.text;
     onChange(visible);
 
-    // 悄悄话文案变化（新写 / 改写）才重绘锁屏卡片，避免每分钟空刷
+    // 悄悄话文案变化（新写 / 改写）才重绘锁屏卡片与桌面小组件，避免每分钟空刷
     if (visible !== lastVisibleForLA) {
       lastVisibleForLA = visible;
       void refreshLiveActivityBackground();
+      // v75：安卓桌面小组件同步显示最新悄悄话（iOS 端此函数静默降级）
+      void refreshWidgetsForWhisper(visible);
     }
   } catch {
     // 出错不改变展示，避免闪掉

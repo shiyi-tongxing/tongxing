@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   SafeAreaView, ScrollView, StyleSheet, View, Text, TouchableOpacity,
   TextInput, Alert, Modal,
@@ -62,23 +62,55 @@ export default function DailyLogScreen() {
   const [showCycle, setShowCycle] = useState(false);
   const [cycleDraft, setCycleDraft] = useState({ cycleDays: '28', periodDays: '7' });
 
+  // v75 核心修复：加载/订阅只在挂载时执行一次。
+  // 旧代码依赖 [selected]，每次切换日期都 force 从云端覆盖本地 → 刚填的内容被冲掉。
   useEffect(() => {
     let alive = true;
     const apply = (d: DailyLogData) => {
       if (!alive) return;
       setData(d);
-      setNoteDraft(getEntry(d, selected).note);
       setCycleDraft({ cycleDays: String(d.settings.cycleDays), periodDays: String(d.settings.periodDays) });
     };
     loadDailyLog().then(apply).catch(() => {});
+    // 冷启动拉一次云端（内部有写入保护，不会覆盖刚填的内容）
     void syncDailyLogFromCloud(true).then((d) => { if (d) apply(d); }).catch(() => {});
     const unsub = subscribeDailyLog(apply);
     return () => { alive = false; try { unsub(); } catch {} };
+  }, []);
+
+  // 仅在「切换日期」时同步备注草稿。不依赖 data——
+  // 备注改为边输入边写入 data，若依赖 data 会把用户正在打的字重置掉。
+  useEffect(() => {
+    setNoteDraft(getEntry(data, selected).note);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected]);
 
   const entry = getEntry(data, selected);
+  // v75：用 ref 始终指向最新 data，避免连续输入时多个 apply 都基于同一个旧 data 互相覆盖。
+  const dataRef = useRef(data);
+  dataRef.current = data;
+  const noteTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const apply = async (patch: Partial<DayEntry>) => {
-    try { setData(await updateDay(data, selected, patch)); } catch {}
+    try {
+      const next = await updateDay(dataRef.current, selected, patch);
+      dataRef.current = next;
+      setData(next);
+    } catch {}
+  };
+
+  // 备注防抖保存：连续输入时合并成一次写库，避免高频写入 / 乱序覆盖
+  const saveNoteDebounced = (text: string) => {
+    if (noteTimer.current) clearTimeout(noteTimer.current);
+    noteTimer.current = setTimeout(() => { void apply({ note: text }); }, 500);
+  };
+  const selectDay = (date: string) => {
+    // 切换日期前，把正在编辑的备注立即落盘，避免防抖未触发就切走导致丢字
+    if (noteTimer.current) { clearTimeout(noteTimer.current); noteTimer.current = null; }
+    if (noteDraft !== getEntry(dataRef.current, selected).note) {
+      void apply({ note: noteDraft });
+    }
+    setSelected(date);
   };
   const togglePick = (field: 'symptoms' | 'moods', value: string) => {
     const cur = entry[field];
@@ -143,7 +175,7 @@ export default function DailyLogScreen() {
               <TouchableOpacity
                 key={date}
                 style={[styles.cell, isSel && styles.cellSelected]}
-                onPress={() => setSelected(date)}
+                onPress={() => selectDay(date)}
                 activeOpacity={0.75}
               >
                 <View style={[styles.dayCircle, { backgroundColor: STATUS_COLOR[status] }]}>
@@ -209,8 +241,12 @@ export default function DailyLogScreen() {
 
           <View style={styles.subBlock}>
             <Text style={styles.subLabel}>备注</Text>
-            <TextInput style={styles.noteInput} value={noteDraft} onChangeText={setNoteDraft}
-              onBlur={() => { if (noteDraft !== entry.note) void apply({ note: noteDraft }); }}
+            <TextInput style={styles.noteInput} value={noteDraft}
+              onChangeText={(t) => {
+                // v75：边输入边保存（防抖 500ms），不再等 blur。切页面/切日期会先 flush。
+                setNoteDraft(t);
+                saveNoteDebounced(t);
+              }}
               placeholder="今天想记点什么…" placeholderTextColor={theme.colors.textSub} multiline />
           </View>
         </View>
