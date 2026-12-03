@@ -15,7 +15,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.yourname.couplelocation",
-      "buildNumber": "77",
+      "buildNumber": "78",
       "deploymentTarget": "16.1",
       "infoPlist": {
         "UIBackgroundModes": [
@@ -41,7 +41,7 @@
     },
     "android": {
       "package": "com.yourname.couplelocation",
-      "versionCode": 77,
+      "versionCode": 78,
       "permissions": [
         "android.permission.ACCESS_COARSE_LOCATION",
         "android.permission.ACCESS_FINE_LOCATION",

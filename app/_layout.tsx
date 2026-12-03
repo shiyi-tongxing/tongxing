@@ -42,7 +42,6 @@ function AppShell() {
         <Stack.Screen name="settings" />
         <Stack.Screen name="stays" />
         <Stack.Screen name="trail" />
-        <Stack.Screen name="moments" />
         <Stack.Screen name="account" />
         <Stack.Screen name="keepalive" />
         <Stack.Screen name="anniversaries" />

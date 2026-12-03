@@ -22,13 +22,6 @@ import { needsKeepAliveGuide, deviceModelLabel } from '@/lib/device';
 import { ensureLiveActivity } from '@/lib/liveActivity';
 import { Platform } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
-import {
-  loadAnniversaries, getTogetherDate, daysTogether, nearestAnniversary,
-  syncFromCloud, subscribeRemote, type Anniversary,
-} from '@/lib/anniversary';
-import {
-  loadMeetings, syncMeetingsFromCloud, subscribeMeetings,
-} from '@/lib/meetings';
 import { watchHomeWhisper } from '@/lib/homeWhisper';
 
 export default function HomeScreen() {
@@ -38,34 +31,8 @@ export default function HomeScreen() {
   } = usePartner();
   const [enabling, setEnabling] = useState(false);
   const [diagnosing, setDiagnosing] = useState(false);
-  // 纪念日：首页显示「在一起天数」或最近的倒计时
-  const [annivSummary, setAnnivSummary] = useState<string | null>(null);
-  const [annivEmoji, setAnnivEmoji] = useState('💕');
-  // 见面次数：首页显示次数摘要
-  const [meetCount, setMeetCount] = useState(0);
   // 对方悄悄话：标题下方速览，对方改写实时更新、长期显示
   const [homeWhisper, setHomeWhisper] = useState('');
-
-  // 根据「在一起日期 / 纪念日列表」算出首页摘要文案
-  const computeAnniv = (together: string | null, list: Anniversary[]) => {
-    try {
-      const d = daysTogether(together);
-      if (d !== null && d >= 0) {
-        setAnnivSummary(`我们已经在一起 ${d} 天`);
-        setAnnivEmoji('💕');
-        return;
-      }
-      const near = nearestAnniversary(list);
-      if (near) {
-        setAnnivSummary(`${near.item.title}${near.result.label}`);
-        setAnnivEmoji(near.item.emoji);
-        return;
-      }
-      setAnnivSummary(null);
-    } catch {
-      setAnnivSummary(null);
-    }
-  };
 
   // v29：只要有伴侣快照就主动确保灵动岛启动。
   // 进入首页 / 切回前台数据刷新后都会触发，不依赖定位上报回调，
@@ -75,28 +42,6 @@ export default function HomeScreen() {
       void ensureLiveActivity(snapshot, settings);
     }
   }, [snapshot, settings.dynamicIsland]);
-
-  React.useEffect(() => {
-    // 每次回到首页：先读本地缓存秒开，再拉云端共享数据（一人设置两人显示）
-    void Promise.all([getTogetherDate(), loadAnniversaries()]).then(([together, list]) => {
-      computeAnniv(together, list);
-    }).catch(() => {});
-    void syncFromCloud().then((data) => {
-      if (data) computeAnniv(data.together, data.list);
-    }).catch(() => {});
-    // 对方改动时自动刷新首页摘要
-    const unsub = subscribeRemote((data) => computeAnniv(data.together, data.list));
-    return () => unsub();
-  }, []);
-
-  // 见面次数：本地秒开 + 云端同步 + 实时订阅 + 自动识别新增
-  React.useEffect(() => {
-    let alive = true;
-    void loadMeetings().then((d) => { if (alive) setMeetCount(d.meetings.length); }).catch(() => {});
-    void syncMeetingsFromCloud(true).then((d) => { if (alive && d) setMeetCount(d.meetings.length); }).catch(() => {});
-    const unsub = subscribeMeetings((d) => { if (alive) setMeetCount(d.meetings.length); });
-    return () => { alive = false; try { unsub(); } catch {} };
-  }, []);
 
   // 对方悄悄话：改写实时上主页，长期显示不清空
   React.useEffect(() => {
@@ -219,52 +164,6 @@ export default function HomeScreen() {
               </TouchableOpacity>
             </View>
 
-            <TouchableOpacity style={styles.momentsCard} onPress={() => router.push('/moments')}>
-              <View style={styles.momentsIcon}>
-                <Ionicons name="heart" size={22} color={theme.colors.primary} />
-              </View>
-              <View style={styles.momentsText}>
-                <Text style={styles.momentsTitle}>共同足迹</Text>
-                <Text style={styles.momentsSub}>看看你们一起去过哪些地方</Text>
-              </View>
-              <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
-            </TouchableOpacity>
-
-            <TouchableOpacity style={styles.momentsCard} onPress={() => router.push('/anniversaries')}>
-              <View style={styles.momentsIcon}>
-                <Text style={styles.momentsEmoji}>{annivEmoji}</Text>
-              </View>
-              <View style={styles.momentsText}>
-                <Text style={styles.momentsTitle}>纪念日 · 倒计时</Text>
-                <Text style={styles.momentsSub}>{annivSummary ?? '记录在一起的天数和每个重要日子'}</Text>
-              </View>
-              <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
-            </TouchableOpacity>
-
-            <TouchableOpacity style={styles.momentsCard} onPress={() => router.push('/meetings')}>
-              <View style={styles.momentsIcon}>
-                <Text style={styles.momentsEmoji}>💞</Text>
-              </View>
-              <View style={styles.momentsText}>
-                <Text style={styles.momentsTitle}>见面记录</Text>
-                <Text style={styles.momentsSub}>
-                  {meetCount > 0 ? `你们已经见面 ${meetCount} 次 · 点开写趣事、看照片` : '靠近自动记录 · 写趣事、存照片'}
-                </Text>
-              </View>
-              <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
-            </TouchableOpacity>
-
-            <TouchableOpacity style={[styles.momentsCard, styles.screenShareCard]} onPress={() => router.push('/screenShare')} activeOpacity={0.7}>
-              <View style={styles.momentsIcon}>
-                <Ionicons name="camera-outline" size={22} color={theme.colors.orange} />
-              </View>
-              <View style={styles.momentsText}>
-                <Text style={styles.momentsTitle}>实时截屏</Text>
-                <Text style={styles.momentsSub}>请求对方屏幕截图 · 安卓整屏 / iPhone 本 App 界面</Text>
-              </View>
-              <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
-            </TouchableOpacity>
-
             {!tracking && (
               <TouchableOpacity style={styles.enableCard} onPress={handleEnable} disabled={enabling}>
                 {enabling ? (
@@ -319,7 +218,7 @@ export default function HomeScreen() {
         </TouchableOpacity>
       </ScrollView>
 
-      {/* 底部固定区：三个共享功能入口，不随页面滚动 */}
+      {/* 底部固定区：五个共享功能入口，不随页面滚动 */}
       {!!partnerId && (
         <View style={styles.bottomDock}>
           <View style={styles.extrasRow}>
@@ -334,6 +233,10 @@ export default function HomeScreen() {
             <TouchableOpacity style={styles.extraBtn} onPress={() => router.push('/meetings')} activeOpacity={0.7}>
               <Text style={styles.extraEmoji}>💞</Text>
               <Text style={styles.extraText}>见面记录</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.extraBtn} onPress={() => router.push('/anniversaries')} activeOpacity={0.7}>
+              <Text style={styles.extraEmoji}>💕</Text>
+              <Text style={styles.extraText}>纪念日</Text>
             </TouchableOpacity>
             <TouchableOpacity style={styles.extraBtn} onPress={() => router.push('/screenShare')} activeOpacity={0.7}>
               <Text style={styles.extraEmoji}>📷</Text>
@@ -366,21 +269,21 @@ const styles = StyleSheet.create({
   },
   extrasRow: {
     flexDirection: 'row',
-    marginHorizontal: 16,
+    marginHorizontal: 12,
     marginBottom: 8,
-    gap: 8,
+    gap: 6,
   },
   extraBtn: {
     flex: 1,
     backgroundColor: theme.colors.card,
     borderRadius: theme.radius.md,
-    paddingVertical: 14,
+    paddingVertical: 12,
     alignItems: 'center',
     borderWidth: 1,
     borderColor: theme.colors.border,
   },
-  extraEmoji: { fontSize: 28 },
-  extraText: { fontSize: theme.font.xs, color: theme.colors.text, marginTop: 3, fontWeight: '600' },
+  extraEmoji: { fontSize: 26 },
+  extraText: { fontSize: 11, color: theme.colors.text, marginTop: 3, fontWeight: '600' },
   demoBanner: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
     backgroundColor: '#FFF6E8', marginHorizontal: 16, marginTop: 10,
@@ -465,30 +368,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   quickText: { fontSize: theme.font.xs, color: theme.colors.text, marginTop: 6 },
-  momentsCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: theme.colors.card,
-    borderRadius: theme.radius.md,
-    padding: 14,
-    marginHorizontal: 16,
-    marginTop: 12,
-  },
-  screenShareCard: {
-    paddingVertical: 18,
-    minHeight: 72,
-    borderWidth: 1,
-    borderColor: theme.colors.orange,
-  },
-  momentsIcon: {
-    width: 40, height: 40, borderRadius: 20,
-    backgroundColor: theme.colors.primaryLight,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  momentsEmoji: { fontSize: 20 },
-  momentsText: { flex: 1, marginLeft: 12 },
-  momentsTitle: { fontSize: theme.font.md, fontWeight: '700', color: theme.colors.text },
-  momentsSub: { fontSize: theme.font.xs, color: theme.colors.textSub, marginTop: 3 },
   enableCard: {
     flexDirection: 'row',
     alignItems: 'center',
