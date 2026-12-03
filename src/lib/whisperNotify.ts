@@ -14,6 +14,7 @@ import { Platform } from 'react-native';
 import { getCoupleNotes } from './supabase';
 import { getIdentity, splitWhispers, loadNotes } from './notes';
 import { loadSettings } from './settings';
+import { NOTIFICATIONS_DISABLED } from './notifications';
 
 const SEEN_KEY = 'tongxing.whisper.notified.v1';
 const WHISPER_NOTIF_ID = 'couple-whisper-update';
@@ -41,6 +42,12 @@ async function setSeen(text: string): Promise<void> {
  * 供前台订阅（homeWhisper）与后台 fetch 共用，避免各自重复读云端。
  */
 export async function notifyIfNew(theirs: string, partnerName?: string): Promise<boolean> {
+  // v73：用户要求删除全部通知（含悄悄话通知），仍记录基线避免日后恢复时弹历史
+  if (NOTIFICATIONS_DISABLED) {
+    const text = (theirs || '').trim();
+    if (text) await setSeen(text);
+    return false;
+  }
   try {
     const settings = await loadSettings();
     if (settings.whisperNotify === false) return false;
@@ -82,6 +89,7 @@ export async function notifyIfNew(theirs: string, partnerName?: string): Promise
 
 /** 后台/独立调用：自己读云端拿对方文本，再判断通知。 */
 export async function checkWhisperUpdate(): Promise<boolean> {
+  if (NOTIFICATIONS_DISABLED) return false;
   try {
     const settings = await loadSettings();
     if (settings.whisperNotify === false) return false;

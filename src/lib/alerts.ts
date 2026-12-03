@@ -4,6 +4,7 @@ import { haversineDistance } from './geo';
 import { loadSettings } from './settings';
 import { loadGeofences } from './geofence';
 import type { PartnerSnapshot } from './types';
+import { NOTIFICATIONS_DISABLED } from './notifications';
 
 /** 各类提醒的最小间隔，避免每次刷新（15 秒）都重复弹 */
 const COOLDOWN_MS: Record<string, number> = {
@@ -45,6 +46,8 @@ async function canFire(kind: string): Promise<boolean> {
  * 由位置刷新路径调用，内部自行读取开关与去重，Safe to call frequently.
  */
 export async function checkAllAlerts(snapshot: PartnerSnapshot | null): Promise<void> {
+  // v73：用户要求删除全部通知（失联/低电量/SOS/围栏提醒一律不发）
+  if (NOTIFICATIONS_DISABLED) return;
   if (!snapshot) return;
   try {
     const settings = await loadSettings();

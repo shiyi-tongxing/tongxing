@@ -19,9 +19,6 @@ import { patchSettings } from '@/lib/settings';
 import { updateMyProfile, unpair } from '@/lib/supabase';
 import { clearPartnerSession } from '@/lib/session';
 import { clearWidgetData } from '@/lib/widgetBridge';
-import { requestNotificationPermission } from '@/lib/notifications';
-import { baselineWhisper } from '@/lib/whisperNotify';
-import { refreshSystemGeofences } from '@/lib/location';
 import { isLiveActivityAvailable, syncLiveActivity } from '@/lib/liveActivity';
 import {
   setTransparentBg,
@@ -105,34 +102,6 @@ export default function SettingsScreen() {
 
   const toggle = async (key: keyof typeof settings, value: boolean) => {
     await patchSettings({ [key]: value });
-    await reloadSettings();
-  };
-
-  // 悄悄话通知：开启时申请权限并把当前内容记为基线（不把历史内容当新消息弹）
-  const toggleWhisperNotify = async (value: boolean) => {
-    if (value) {
-      const ok = await requestNotificationPermission();
-      if (!ok) {
-        Alert.alert('需要通知权限', '请在系统设置里允许「同行」发送通知，才能收到悄悄话提醒。');
-        return;
-      }
-      await baselineWhisper();
-    }
-    await patchSettings({ whisperNotify: value });
-    await reloadSettings();
-  };
-
-  // 到家/离开提醒：开启时申请通知权限并布置系统围栏
-  const toggleGeofence = async (value: boolean) => {
-    if (value) {
-      const ok = await requestNotificationPermission();
-      if (!ok) {
-        Alert.alert('需要通知权限', '请在系统设置里允许「同行」发送通知，才能收到提醒。');
-        return;
-      }
-      await refreshSystemGeofences().catch(() => {});
-    }
-    await patchSettings({ alertOnGeofence: value });
     await reloadSettings();
   };
 
@@ -245,33 +214,6 @@ export default function SettingsScreen() {
           </View>
           <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
         </TouchableOpacity>
-
-        <Text style={styles.section}>通知</Text>
-        <SettingSwitch
-          icon="chatbubble-outline"
-          title="悄悄话通知"
-          desc="TA 写了新的悄悄话时通知你"
-          value={settings.whisperNotify}
-          onChange={(v) => toggleWhisperNotify(v)}
-        />
-        <SettingSwitch
-          icon="location-outline"
-          title="到家 / 离开提醒"
-          desc="TA 进出你设置的常用地点时通知你"
-          value={settings.alertOnGeofence}
-          onChange={(v) => toggleGeofence(v)}
-        />
-        <TouchableOpacity style={styles.rowButton} onPress={() => router.push('/geofences')}>
-          <Ionicons name="location-outline" size={20} color={theme.colors.primary} />
-          <View style={styles.rowButtonText}>
-            <Text style={styles.rowButtonTitle}>设置常用地点</Text>
-            <Text style={styles.rowButtonSub}>家、公司等 · TA 到达或离开时提醒你</Text>
-          </View>
-          <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
-        </TouchableOpacity>
-        <Text style={styles.notifyNote}>
-          位置更新、停留、失联、电量提醒保持关闭。悄悄话与到家提醒由 APP 后台定时检测；iPhone 上会有几分钟延迟（免费侧载无法使用系统推送）。后台保活通知已静默，不再打扰你。
-        </Text>
 
         <TouchableOpacity style={styles.rowButton} onPress={() => router.push('/screenShare')}>
           <Ionicons name="camera-outline" size={20} color={theme.colors.orange} />

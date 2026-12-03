@@ -28,8 +28,7 @@ import { loadSettings } from './settings';
 import { getPartnerId, getPartnerMeta, savePartnerMeta } from './session';
 import { processLocationSample } from './stayDetection';
 import { publishSnapshotToWidgets } from './widgetBridge';
-import { showPersistentNotification, sendGeofenceNotification } from './notifications';
-import { loadGeofences } from './geofence';
+import { showPersistentNotification } from './notifications';
 import { haversineDistance } from './geo';
 import { getMyMood } from './mood';
 import { syncLiveActivityFromSnapshot } from './liveActivity';
@@ -254,14 +253,8 @@ TaskManager.defineTask(GEOFENCE_TASK_NAME, async ({ data, error }) => {
     return;
   }
   try {
-    const event = data as {
-      eventType?: number;
-      region?: { identifier?: string; latitude?: number; longitude?: number; radius?: number };
-    } | null;
-    const identifier = event?.region?.identifier ?? '';
-    const eventType = event?.eventType;
-    const isEnter = eventType === Location.GeofencingEventType.Enter;
-    const isExit = eventType === Location.GeofencingEventType.Exit;
+    // v73：常用地点提醒功能已删除。围栏任务只保留「被系统唤醒后上报位置」的保活作用，
+    // 不再解析进出事件、不再发任何提醒通知（移动探测圈仍会触发本任务）。
 
     // ① 无论进出，都趁被系统唤醒的机会取一次位置并上报（核心：被杀后也能更新）
     let sample: LocationSample | null = null;
@@ -280,37 +273,18 @@ TaskManager.defineTask(GEOFENCE_TASK_NAME, async ({ data, error }) => {
       await armMoveProbe(sample.latitude, sample.longitude);
     }
 
-    // ② 用户常用地点围栏：进入/离开时发提醒
-    if (identifier && identifier !== MOVE_PROBE_ID && (isEnter || isExit)) {
-      const fences = await loadGeofences().catch(() => []);
-      const fence = fences.find((f) => f.id === identifier);
-      if (fence) {
-        await sendGeofenceNotification(fence.name, fence.emoji, isEnter);
-      }
-    }
   } catch (e) {
     console.warn('[同行] 围栏任务处理失败:', e);
   }
 });
 
-/** 重新布置系统围栏：用户常用地点 + 以本机当前位置为中心的移动探测圈 */
+/** 重新布置系统围栏：仅以本机当前位置为中心的移动探测圈（v73 常用地点已删除） */
 export async function refreshSystemGeofences(): Promise<boolean> {
-  // 安卓：原生前台服务已能保证后台定位，围栏只用于提醒；仍注册以便被杀后唤醒
+  // 常被杀唤醒上报位置用（保活核心），与常用地点提醒无关
   const granted = await isBackgroundPermissionGranted().catch(() => false);
   if (!granted) return false;
 
   const regions: Location.LocationRegion[] = [];
-  const fences = await loadGeofences().catch(() => []);
-  for (const f of fences) {
-    regions.push({
-      identifier: f.id,
-      latitude: f.latitude,
-      longitude: f.longitude,
-      radius: Math.max(100, f.radius),
-      notifyOnEnter: true,
-      notifyOnExit: true,
-    });
-  }
 
   // 移动探测圈：围绕本机当前位置。iOS 系统围栏上限 20 个，留足空间。
   const here = await getBestPosition();
@@ -339,23 +313,14 @@ export async function refreshSystemGeofences(): Promise<boolean> {
 /** 仅重新布置移动探测圈（围栏任务被唤醒后调用，避免整表重建） */
 async function armMoveProbe(lat: number, lon: number): Promise<void> {
   try {
-    const fences = await loadGeofences().catch(() => []);
-    const regions: Location.LocationRegion[] = fences.slice(0, 19).map((f) => ({
-      identifier: f.id,
-      latitude: f.latitude,
-      longitude: f.longitude,
-      radius: Math.max(100, f.radius),
-      notifyOnEnter: true,
-      notifyOnExit: true,
-    }));
-    regions.push({
+    const regions: Location.LocationRegion[] = [{
       identifier: MOVE_PROBE_ID,
       latitude: lat,
       longitude: lon,
       radius: MOVE_PROBE_RADIUS_METERS,
       notifyOnEnter: false,
       notifyOnExit: true,
-    });
+    }];
     await Location.startGeofencingAsync(GEOFENCE_TASK_NAME, regions);
   } catch (e) {
     console.warn('[同行] 重布移动探测圈失败:', e);
