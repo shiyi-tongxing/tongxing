@@ -5,7 +5,7 @@
     "version_label": "v77",
     "min_supported_code": 1,
     "changelog": "新增智能省电上报：静止时不再频繁写库，移动超过100米立即更新，每5分钟兜底心跳防止显示离线；电量低于20%自动放宽阈值更省电。定位实时性与保活均不受影响。",
-    "download_url": "https://pan.baidu.com/s/1rqCQi-zjc_xuFAAAafjxPQ",
+    "download_url": "https://pan.baidu.com/s/1g0IxEC4TY1QcY50HSQTmtA",
     "extract_code": "5201"
   },
   "ios": {
@@ -14,7 +14,7 @@
     "version_label": "v77",
     "min_supported_code": 1,
     "changelog": "新增智能省电上报：静止时不再频繁写库，移动超过100米立即更新，每5分钟兜底心跳防止显示离线；电量低于20%自动放宽阈值更省电。定位实时性与保活均不受影响。",
-    "download_url": "https://pan.baidu.com/s/1rqCQi-zjc_xuFAAAafjxPQ",
+    "download_url": "https://pan.baidu.com/s/1g0IxEC4TY1QcY50HSQTmtA",
     "extract_code": "5201"
   }
 }
