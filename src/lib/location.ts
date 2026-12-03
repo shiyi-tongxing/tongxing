@@ -260,8 +260,8 @@ TaskManager.defineTask(GEOFENCE_TASK_NAME, async ({ data, error }) => {
     } | null;
     const identifier = event?.region?.identifier ?? '';
     const eventType = event?.eventType;
-    const isEnter = eventType === Location.LocationGeofencingEventType.Enter;
-    const isExit = eventType === Location.LocationGeofencingEventType.Exit;
+    const isEnter = eventType === Location.GeofencingEventType.Enter;
+    const isExit = eventType === Location.GeofencingEventType.Exit;
 
     // ① 无论进出，都趁被系统唤醒的机会取一次位置并上报（核心：被杀后也能更新）
     let sample: LocationSample | null = null;

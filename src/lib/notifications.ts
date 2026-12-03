@@ -32,14 +32,15 @@ export async function requestNotificationPermission(): Promise<boolean> {
 async function configureChannel(): Promise<void> {
   if (Platform.OS !== 'android') return;
   // 保活通道：前台服务必须有一条可见通知，否则系统会杀掉服务导致后台定位失效。
-  // 用 MIN 优先级 + 不振动 + 无声，尽量不打扰用户，同时保留通知以维持存活。
+  // v71 修复：v70 曾降到 MIN + SECRET，国产 ROM 会把 MIN 通知连同前台服务一起冻结，
+  // 导致后台定位失效、对方看到「离线」。恢复 DEFAULT + PUBLIC 保证保活（无声无振动已足够静默）。
   await Notifications.setNotificationChannelAsync('couple-location', {
     name: '后台保活（静默）',
-    importance: Notifications.AndroidImportance.MIN,
+    importance: Notifications.AndroidImportance.DEFAULT,
     vibrationPattern: [0],
     lightColor: '#FF5C8A',
     description: '维持后台定位所需的常驻通知，已静默不打扰',
-    lockscreenVisibility: Notifications.AndroidNotificationVisibility.SECRET,
+    lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
   });
   // 围栏提醒单独一个通道：出门/到家提醒需要能真正弹出来
   await Notifications.setNotificationChannelAsync('couple-geofence', {
@@ -65,8 +66,6 @@ export async function showPersistentNotification(_snapshot: PartnerSnapshot): Pr
       title: '同行',
       body: '后台运行中',
       sound: false,
-      badge: 0,
-      categoryIdentifier: 'couple-location',
       data: { type: 'couple-location' },
       ...(Platform.OS === 'android' ? { channelId: 'couple-location' } : {}),
     },
