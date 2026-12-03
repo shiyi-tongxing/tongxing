@@ -257,10 +257,18 @@ export default function SettingsScreen() {
         <SettingSwitch
           icon="location-outline"
           title="到家 / 离开提醒"
-          desc="TA 进出你设置的常用地点时通知你（在「到家/离开提醒」页添加地点）"
+          desc="TA 进出你设置的常用地点时通知你"
           value={settings.alertOnGeofence}
           onChange={(v) => toggleGeofence(v)}
         />
+        <TouchableOpacity style={styles.rowButton} onPress={() => router.push('/geofences')}>
+          <Ionicons name="location-outline" size={20} color={theme.colors.primary} />
+          <View style={styles.rowButtonText}>
+            <Text style={styles.rowButtonTitle}>设置常用地点</Text>
+            <Text style={styles.rowButtonSub}>家、公司等 · TA 到达或离开时提醒你</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={theme.colors.textSub} />
+        </TouchableOpacity>
         <Text style={styles.notifyNote}>
           位置更新、停留、失联、电量提醒保持关闭。悄悄话与到家提醒由 APP 后台定时检测；iPhone 上会有几分钟延迟（免费侧载无法使用系统推送）。后台保活通知已静默，不再打扰你。
         </Text>

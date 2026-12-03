@@ -1,10 +1,13 @@
 import * as Notifications from 'expo-notifications';
 import * as Device from 'expo-device';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import type { PartnerSnapshot } from './types';
 
 /** 常驻通知的固定 ID，重复 schedule 同一个 ID 即更新内容 */
 const PERSISTENT_NOTIFICATION_ID = 'couple-location-persistent';
+/** v72：每日一次运行提醒的日期标记（本地日期 YYYY-MM-DD） */
+const DAILY_NOTICE_DATE_KEY = 'tongxing.daily-notice.date';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -54,20 +57,33 @@ async function configureChannel(): Promise<void> {
 }
 
 /**
- * 显示 / 刷新常驻通知（v70 静默化）。
- * 安卓系统强制要求前台服务必须有一条可见通知，删掉会导致后台定位服务被杀、位置不再更新。
- * 因此改为「低优先级 + 无声 + 不振动 + 锁屏隐藏」，最大化降低打扰，同时保住后台存活。
- * iOS 端这条本地通知同样不响铃、不弹角标。真正状态查看走小组件/锁屏卡片。
+ * 每日一次运行提醒（v72）。
+ * 旧版本每次定位刷新都用固定 ID 重发「后台运行中」，导致通知一直挂在通知栏、反复打扰。
+ * v72 改为：
+ * - 安卓：不发这条通知。原生前台服务已有系统级常驻通知「同行正在后台共享位置」负责保活，
+ *   再发一条纯属重复（原生那条系统强制、无法取消，但不显示具体位置）。
+ * - iOS：每天首次定位刷新才发一条极简提醒，用户划掉后当天不再出现；次日按本地日期自动重置。
+ * 真正在线状态请看灵动岛 / 锁屏卡片 / APP 内，不依赖这条通知。
  */
 export async function showPersistentNotification(_snapshot: PartnerSnapshot): Promise<void> {
+  // 安卓前端已有原生保活通知，跳过 JS 这条，避免通知栏堆叠
+  if (Platform.OS === 'android') return;
+
+  // iOS：用本地日期做标记，不会因 UTC 跨天出错
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  let last = '';
+  try { last = (await AsyncStorage.getItem(DAILY_NOTICE_DATE_KEY)) || ''; } catch {}
+  if (last === today) return;
+  try { await AsyncStorage.setItem(DAILY_NOTICE_DATE_KEY, today); } catch {}
+
   await Notifications.scheduleNotificationAsync({
     identifier: PERSISTENT_NOTIFICATION_ID,
     content: {
       title: '同行',
-      body: '后台运行中',
+      body: '今日后台运行正常 ❤️',
       sound: false,
       data: { type: 'couple-location' },
-      ...(Platform.OS === 'android' ? { channelId: 'couple-location' } : {}),
     },
     trigger: null,
   });
