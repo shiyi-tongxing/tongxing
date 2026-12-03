@@ -1,0 +1,20 @@
+{
+  "android": {
+    "platform": "android",
+    "version_code": 76,
+    "version_label": "v76",
+    "min_supported_code": 1,
+    "changelog": "新增新版本自动提示（打开 APP 即提醒，不用通知）；修复今日记录新内容被覆盖的问题；桌面小组件透明背景并显示悄悄话。",
+    "download_url": "https://pan.baidu.com/s/1E3NaWFr_GKpl7yCHaiXeNg",
+    "extract_code": "5201"
+  },
+  "ios": {
+    "platform": "ios",
+    "version_code": 76,
+    "version_label": "v76",
+    "min_supported_code": 1,
+    "changelog": "新增新版本自动提示（打开 APP 即提醒，不用通知）；修复今日记录新内容被覆盖的问题；锁屏位置卡片优化。",
+    "download_url": "https://pan.baidu.com/s/1E3NaWFr_GKpl7yCHaiXeNg",
+    "extract_code": "5201"
+  }
+}

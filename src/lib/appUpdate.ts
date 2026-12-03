@@ -1,0 +1,107 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Platform, Linking } from 'react-native';
+import { supabase } from './supabase';
+import { APP_VERSION_CODE } from './appVersion';
+
+/**
+ * 新版本提示（v76）。
+ * 不用系统通知——用户已要求删除全部通知功能，只在 APP 内弹窗。
+ * 版本源双保险：① Supabase app_versions 表（anon 可读）；② GitHub 仓库 version.json 经 CDN。
+ * 降级策略：读不到 / 表没建 / 断网 → 静默不提示，绝不报错打扰。
+ */
+
+const KEY_IGNORED = 'tongxing.update.ignored.v1';
+const KEY_LAST_SHOWN = 'tongxing.update.lastShown.v1';
+const CHECK_INTERVAL = 12 * 60 * 60 * 1000; // 12 小时内不重复弹同一版本
+const VERSION_JSON_URL = 'https://cdn.jsdelivr.net/gh/shiyi-tongxing/tongxing@main/version.json';
+
+export interface UpdateInfo {
+  versionCode: number;
+  versionLabel: string;
+  changelog: string;
+  downloadUrl: string;
+  extractCode: string;
+  force: boolean;
+}
+
+interface RemoteVersion {
+  version_code: number;
+  version_label?: string;
+  min_supported_code?: number;
+  changelog?: string;
+  download_url: string;
+  extract_code?: string;
+  platform?: string;
+}
+
+async function readRemote(): Promise<RemoteVersion | null> {
+  // ① Supabase 表（最可控）
+  try {
+    const { data, error } = await supabase
+      .from('app_versions')
+      .select('*')
+      .eq('platform', Platform.OS === 'ios' ? 'ios' : 'android')
+      .maybeSingle();
+    if (!error && data && typeof (data as RemoteVersion).version_code === 'number') {
+      return data as RemoteVersion;
+    }
+  } catch {}
+  // ② CDN 上的 version.json（无需建表也能用）
+  try {
+    const resp = await fetch(`${VERSION_JSON_URL}?t=${Date.now()}`, { cache: 'no-store' });
+    if (resp.ok) {
+      const all = await resp.json();
+      const key = Platform.OS === 'ios' ? 'ios' : 'android';
+      const v = all?.[key];
+      if (v && typeof v.version_code === 'number') return v as RemoteVersion;
+    }
+  } catch {}
+  return null;
+}
+
+function toInfo(v: RemoteVersion): UpdateInfo | null {
+  const code = Number(v.version_code);
+  if (!Number.isFinite(code) || code <= APP_VERSION_CODE) return null;
+  const min = Number(v.min_supported_code ?? 1);
+  return {
+    versionCode: code,
+    versionLabel: v.version_label || `v${code}`,
+    changelog: typeof v.changelog === 'string' ? v.changelog : '',
+    downloadUrl: typeof v.download_url === 'string' ? v.download_url : '',
+    extractCode: typeof v.extract_code === 'string' && v.extract_code ? v.extract_code : '5201',
+    force: Number.isFinite(min) && APP_VERSION_CODE < min,
+  };
+}
+
+/** 检查是否有新版本。返回 null 表示不提示（离线 / 已是最新 / 已忽略 / 12h 内弹过）。 */
+export async function checkForUpdate(): Promise<UpdateInfo | null> {
+  let info: UpdateInfo | null = null;
+  try {
+    const remote = await readRemote();
+    if (remote) info = toInfo(remote);
+  } catch {}
+  if (!info) return null;
+  // 强制升级不受节流 / 忽略影响
+  if (info.force) return info;
+  try {
+    const ignored = Number((await AsyncStorage.getItem(KEY_IGNORED)) ?? 0);
+    if (ignored >= info.versionCode) return null;
+    const lastShown = Number((await AsyncStorage.getItem(KEY_LAST_SHOWN)) ?? 0);
+    if (Date.now() - lastShown < CHECK_INTERVAL) return null;
+    await AsyncStorage.setItem(KEY_LAST_SHOWN, String(Date.now()));
+  } catch {}
+  return info;
+}
+
+/** 用户点「以后再说」：记住该版本，之后不再弹（新版本出现仍会弹）。 */
+export async function ignoreUpdate(versionCode: number): Promise<void> {
+  try { await AsyncStorage.setItem(KEY_IGNORED, String(versionCode)); } catch {}
+}
+
+/** 打开网盘链接，自动带上 4 位提取码（百度网盘支持 ?pwd=）。 */
+export async function openUpdateDownload(info: UpdateInfo): Promise<void> {
+  if (!info.downloadUrl) return;
+  const sep = info.downloadUrl.includes('?') ? '&' : '?';
+  const url = info.extractCode ? `${info.downloadUrl}${sep}pwd=${info.extractCode}` : info.downloadUrl;
+  try { await Linking.openURL(url); } catch {}
+}
