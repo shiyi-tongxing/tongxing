@@ -6,7 +6,7 @@ import * as Location from 'expo-location';
 import { supabase, getMyUserId, probeWriteLocation } from './supabase';
 import { getPartnerId } from './session';
 import { loadSettings } from './settings';
-import { publishCurrentLocationOnce, lastPublishError, lastLocateError, isBackgroundTrackingActive, lastPublishOkAt } from './location';
+import { publishCurrentLocationOnce, lastPublishError, lastLocateError, isBackgroundTrackingActive, lastPublishOkAt, lastThrottledAt } from './location';
 import { detectDeviceFamily, deviceModelLabel } from './device';
 import { getNativePosition, getNativeProviderInfo, hasNativeLocation } from './nativeLocation';
 import { diagnoseLiveActivity } from './liveActivity';
@@ -122,7 +122,7 @@ export async function runDiagnose(): Promise<DiagResult> {
     if (after.ts > before.ts) {
       publishResult = `成功 ✓（新位置 ${after.text}）`;
     } else if (after.text !== '无') {
-      publishResult = `有位置但未更新（30 秒节流内，请稍后再点一次）`;
+      publishResult = `有位置但未更新（写入去重或后台延迟，请稍后再点一次）`;
     } else {
       // 关键：把上报函数返回的真实错误显示出来，而不是笼统的「未写入数据库」。
       const reason = lastPublishError ? `原因：${lastPublishError}` : '未拿到错误详情';
@@ -236,6 +236,7 @@ export async function runDiagnose(): Promise<DiagResult> {
     `后台服务：${bgTracking}`,
     `灵动岛：${liveActivity}`,
     `最近一次上报：${lastOk}`,
+    `智能省电上报：v77 双阈值（移动100m/静止5分钟兜底，低电量自动放宽）${lastThrottledAt > 0 ? `；最近一次跳过 ${Math.round((Date.now() - lastThrottledAt) / 1000)} 秒前` : ''}`,
     `①取定位自检：${locateProbe}`,
     `②直接写库自检：${writeProbe}`,
     `③完整上报测试：${publishResult}`,
