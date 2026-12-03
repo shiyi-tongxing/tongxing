@@ -22,6 +22,7 @@ import {
   isBackgroundTrackingActive,
   publishCurrentLocationOnce,
   refreshPartnerSnapshot,
+  refreshSystemGeofences,
   requestLocationPermissions,
   startBackgroundTracking,
   startForegroundTracking,
@@ -184,7 +185,11 @@ export function PartnerProvider({ children }: { children: React.ReactNode }) {
     setPermissionGranted(result.background || result.foreground);
     if (!result.foreground) throw new Error(result.message ?? '定位权限未开启');
     await startForegroundTracking();
-    if (result.background) await startBackgroundTracking();
+    if (result.background) {
+      await startBackgroundTracking();
+      // 系统级区域监测：被杀后能被系统唤醒上报 + 离开/回来提醒（对齐 ZAI 的保活机制）
+      await refreshSystemGeofences().catch(() => {});
+    }
     setTracking(true);
   }, []);
 

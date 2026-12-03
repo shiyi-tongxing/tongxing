@@ -16,6 +16,7 @@ import { usePartner } from '@/hooks/usePartner';
 import {
   loadGeofences, addGeofence, removeGeofence,
 } from '@/lib/geofence';
+import { refreshSystemGeofences } from '@/lib/location';
 import type { Geofence } from '@/lib/types';
 import { useAddress } from '@/hooks/useAddress';
 
@@ -53,7 +54,10 @@ export default function GeofencesScreen() {
       longitude: snapshot.longitude,
       radius: 300,
     };
-    addGeofence(fence).then(setFences);
+    addGeofence(fence).then((list) => {
+      setFences(list);
+      void refreshSystemGeofences().catch(() => {});
+    });
     Alert.alert('已添加', `把 TA 当前位置设为「${name}」，TA 到达或离开时会通知你。`);
   };
 
@@ -67,7 +71,10 @@ export default function GeofencesScreen() {
   const remove = (fence: Geofence) => {
     Alert.alert('删除地点', `不再提醒 TA 到达/离开「${fence.name}」？`, [
       { text: '取消' },
-      { text: '删除', style: 'destructive', onPress: () => removeGeofence(fence.id).then(setFences) },
+      { text: '删除', style: 'destructive', onPress: () => removeGeofence(fence.id).then((list) => {
+        setFences(list);
+        void refreshSystemGeofences().catch(() => {});
+      }) },
     ]);
   };
 

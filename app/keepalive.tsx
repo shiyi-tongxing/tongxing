@@ -8,6 +8,7 @@ import {
   TouchableOpacity,
   Linking,
   Alert,
+  Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
@@ -81,6 +82,45 @@ const HONOR_STEPS: Step[] = [
   },
 ];
 
+/** iPhone 保活步骤（对齐 ZAI 官方要求：始终允许 + 精确定位 + 运动与健身） */
+const IOS_STEPS: Step[] = [
+  {
+    no: 1,
+    title: '定位权限选「始终」+ 精确定位',
+    desc: '这是不点开也能更新的关键。只给「使用期间」锁屏后就会停。',
+    path: 'iOS 设置 → 隐私与安全性 → 定位服务 → 同行 → 选「始终」并打开「精确位置」',
+    icon: 'locate-outline',
+  },
+  {
+    no: 2,
+    title: '打开「运动与健身」权限',
+    desc: 'ZAI 官方也要求：让系统知道你在移动，能显著提升后台更新频率且更省电。',
+    path: 'iOS 设置 → 隐私与安全性 → 运动与健身 → 找到「同行」→ 打开开关',
+    icon: 'fitness-outline',
+  },
+  {
+    no: 3,
+    title: '允许通知',
+    desc: '悄悄话和到家/离开提醒需要通知权限；后台保活通知已静默，不会打扰你。',
+    path: 'iOS 设置 → 通知 → 同行 → 打开「允许通知」',
+    icon: 'notifications-outline',
+  },
+  {
+    no: 4,
+    title: '关闭「低电量模式」',
+    desc: '低电量模式会暂停后台位置更新。充电或电量充足时请关闭。',
+    path: 'iOS 设置 → 电池 → 关闭「低电量模式」',
+    icon: 'battery-charging-outline',
+  },
+  {
+    no: 5,
+    title: '保持 App 在后台（不要强制划掉）',
+    desc: '新版已加系统级区域监测：即使划掉，走动后也会被系统唤醒更新。但尽量别主动上划强制关闭。',
+    path: '从屏幕底部上滑回主屏即可，不要上划卡片强制杀掉同行',
+    icon: 'apps-outline',
+  },
+];
+
 const GENERIC_STEPS: Step[] = [
   {
     no: 1,
@@ -115,8 +155,9 @@ const GENERIC_STEPS: Step[] = [
 export default function KeepAliveScreen() {
   const family = detectDeviceFamily();
   const model = deviceModelLabel();
+  const isIOS = Platform.OS === 'ios';
   const isHonor = family === 'honor' || family === 'huawei';
-  const steps = isHonor ? HONOR_STEPS : GENERIC_STEPS;
+  const steps = isIOS ? IOS_STEPS : (isHonor ? HONOR_STEPS : GENERIC_STEPS);
   const { tracking, enableTracking } = usePartner();
   const [done, setDone] = useState<Record<number, boolean>>({});
   const [enabling, setEnabling] = useState(false);
@@ -182,9 +223,11 @@ export default function KeepAliveScreen() {
           </View>
           <Text style={styles.heroTitle}>{model}</Text>
           <Text style={styles.heroText}>
-            {isHonor
-              ? '检测到你用的是荣耀 / 华为手机。这类手机为了省电，会主动冻结后台 APP 的定位——这就是「换别的手机可以、这台不行」的原因。按下面 7 步设好白名单，就能一直共享位置。'
-              : '不同安卓手机的后台策略不一样。按下面步骤把「同行」加入白名单，APP 关掉、锁屏后也能持续共享位置。'}
+            {isIOS
+              ? 'iPhone 要做到「不点开也更新」，关键是定位选「始终」并打开「运动与健身」。新版已加系统级区域监测：被划掉后走动也会唤醒更新。按下面 5 步设置即可。'
+              : isHonor
+                ? '检测到你用的是荣耀 / 华为手机。这类手机为了省电，会主动冻结后台 APP 的定位——这就是「换别的手机可以、这台不行」的原因。按下面 7 步设好白名单，就能一直共享位置。'
+                : '不同安卓手机的后台策略不一样。按下面步骤把「同行」加入白名单，APP 关掉、锁屏后也能持续共享位置。'}
           </Text>
           <View style={styles.progressRow}>
             <View style={styles.progressTrack}>

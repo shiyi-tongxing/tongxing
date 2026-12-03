@@ -3,6 +3,12 @@
 /** 后台定位任务名（iOS/Android 需一致，勿随意更改） */
 export const LOCATION_TASK_NAME = 'couple-location-tracking';
 
+/** 系统级地理围栏任务名（区域监测：被杀后唤醒 + 离开/回来提醒） */
+export const GEOFENCE_TASK_NAME = 'couple-location-geofence';
+
+/** 「移动探测圈」半径（米）：以本机当前位置设一个圈，走出即被系统唤醒上报并重新布置 */
+export const MOVE_PROBE_RADIUS_METERS = 500;
+
 /** App Group ID，iOS 小组件与 APP 共享数据用（需与 app.json 一致） */
 export const APP_GROUP_ID = 'group.com.yourname.couplelocation';
 

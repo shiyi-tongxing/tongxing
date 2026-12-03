@@ -21,6 +21,7 @@ import { clearPartnerSession } from '@/lib/session';
 import { clearWidgetData } from '@/lib/widgetBridge';
 import { requestNotificationPermission } from '@/lib/notifications';
 import { baselineWhisper } from '@/lib/whisperNotify';
+import { refreshSystemGeofences } from '@/lib/location';
 import { isLiveActivityAvailable, syncLiveActivity } from '@/lib/liveActivity';
 import {
   setTransparentBg,
@@ -118,6 +119,20 @@ export default function SettingsScreen() {
       await baselineWhisper();
     }
     await patchSettings({ whisperNotify: value });
+    await reloadSettings();
+  };
+
+  // 到家/离开提醒：开启时申请通知权限并布置系统围栏
+  const toggleGeofence = async (value: boolean) => {
+    if (value) {
+      const ok = await requestNotificationPermission();
+      if (!ok) {
+        Alert.alert('需要通知权限', '请在系统设置里允许「同行」发送通知，才能收到提醒。');
+        return;
+      }
+      await refreshSystemGeofences().catch(() => {});
+    }
+    await patchSettings({ alertOnGeofence: value });
     await reloadSettings();
   };
 
@@ -235,12 +250,19 @@ export default function SettingsScreen() {
         <SettingSwitch
           icon="chatbubble-outline"
           title="悄悄话通知"
-          desc="TA 写了新的悄悄话时通知你（唯一保留的通知）"
+          desc="TA 写了新的悄悄话时通知你"
           value={settings.whisperNotify}
           onChange={(v) => toggleWhisperNotify(v)}
         />
+        <SettingSwitch
+          icon="location-outline"
+          title="到家 / 离开提醒"
+          desc="TA 进出你设置的常用地点时通知你（在「到家/离开提醒」页添加地点）"
+          value={settings.alertOnGeofence}
+          onChange={(v) => toggleGeofence(v)}
+        />
         <Text style={styles.notifyNote}>
-          为不打扰你，位置更新、停留、失联、电量等提醒已全部关闭。悄悄话通知由 APP 在后台定时检测，iPhone 上会有几分钟延迟（免费侧载无法使用系统推送）。
+          位置更新、停留、失联、电量提醒保持关闭。悄悄话与到家提醒由 APP 后台定时检测；iPhone 上会有几分钟延迟（免费侧载无法使用系统推送）。后台保活通知已静默，不再打扰你。
         </Text>
 
         <TouchableOpacity style={styles.rowButton} onPress={() => router.push('/screenShare')}>

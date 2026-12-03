@@ -31,36 +31,73 @@ export async function requestNotificationPermission(): Promise<boolean> {
 
 async function configureChannel(): Promise<void> {
   if (Platform.OS !== 'android') return;
+  // 保活通道：前台服务必须有一条可见通知，否则系统会杀掉服务导致后台定位失效。
+  // 用 MIN 优先级 + 不振动 + 无声，尽量不打扰用户，同时保留通知以维持存活。
   await Notifications.setNotificationChannelAsync('couple-location', {
-    name: '伴侣位置',
-    // 用 DEFAULT 而非 LOW：国产 ROM 对低优先级通知会连同前台服务一起冻结，
-    // 提高优先级能显著提升后台定位服务的存活率。
-    importance: Notifications.AndroidImportance.DEFAULT,
+    name: '后台保活（静默）',
+    importance: Notifications.AndroidImportance.MIN,
     vibrationPattern: [0],
     lightColor: '#FF5C8A',
-    description: '常驻显示伴侣的位置与停留时间',
+    description: '维持后台定位所需的常驻通知，已静默不打扰',
+    lockscreenVisibility: Notifications.AndroidNotificationVisibility.SECRET,
+  });
+  // 围栏提醒单独一个通道：出门/到家提醒需要能真正弹出来
+  await Notifications.setNotificationChannelAsync('couple-geofence', {
+    name: '到家 / 离开提醒',
+    importance: Notifications.AndroidImportance.HIGH,
+    vibrationPattern: [0, 200],
+    lightColor: '#FF5C8A',
+    description: 'TA 进出常用地点时提醒',
     lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
   });
 }
 
 /**
- * 显示 / 刷新常驻通知。
- * v64：用户要求通知只保留悄悄话——这条常驻通知不再显示位置/停留等任何内容，
- * 仅用极简文案占位，目的是维持安卓前台服务的通知（系统强制，去掉会削弱后台保活）。
- * 真正的状态查看走桌面小组件 / 锁屏卡片；位置更新不发任何通知。
+ * 显示 / 刷新常驻通知（v70 静默化）。
+ * 安卓系统强制要求前台服务必须有一条可见通知，删掉会导致后台定位服务被杀、位置不再更新。
+ * 因此改为「低优先级 + 无声 + 不振动 + 锁屏隐藏」，最大化降低打扰，同时保住后台存活。
+ * iOS 端这条本地通知同样不响铃、不弹角标。真正状态查看走小组件/锁屏卡片。
  */
 export async function showPersistentNotification(_snapshot: PartnerSnapshot): Promise<void> {
   await Notifications.scheduleNotificationAsync({
     identifier: PERSISTENT_NOTIFICATION_ID,
     content: {
       title: '同行',
-      body: '后台运行中 · 点开查看',
+      body: '后台运行中',
       sound: false,
+      badge: 0,
       categoryIdentifier: 'couple-location',
       data: { type: 'couple-location' },
+      ...(Platform.OS === 'android' ? { channelId: 'couple-location' } : {}),
     },
     trigger: null,
   });
+}
+
+/** 到家 / 离开提醒（v70 恢复）：TA 进出用户设置的常用地点时通知 */
+export async function sendGeofenceNotification(
+  placeName: string,
+  emoji: string,
+  isEnter: boolean,
+): Promise<void> {
+  try {
+    const { loadSettings } = await import('./settings');
+    const settings = await loadSettings();
+    if (settings.alertOnGeofence === false) return;
+
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title: `${emoji} TA ${isEnter ? '到达' : '离开'}了${placeName}`,
+        body: isEnter ? ' TA 现在在这个地点附近' : ' TA 已经离开这个地点',
+        sound: true,
+        data: { type: 'geofence', enter: isEnter, place: placeName },
+        ...(Platform.OS === 'android' ? { channelId: 'couple-geofence' } : {}),
+      },
+      trigger: null,
+    });
+  } catch (e) {
+    console.warn('[同行] 围栏提醒发送失败:', e);
+  }
 }
 
 export async function clearPersistentNotification(): Promise<void> {

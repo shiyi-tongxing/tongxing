@@ -16,17 +16,20 @@ import {
 } from './nativeLocation';
 import {
   FOREGROUND_INTERVAL_MS,
+  GEOFENCE_TASK_NAME,
   LIVE_THRESHOLD_MS,
   LOCATION_ACCURACY,
   LOCATION_INTERVAL_MS,
   LOCATION_TASK_NAME,
+  MOVE_PROBE_RADIUS_METERS,
 } from './config';
 import { ensureSignedIn, getLatestLocation, getCurrentStay, publishLocation, getPartnerProfile } from './supabase';
 import { loadSettings } from './settings';
 import { getPartnerId, getPartnerMeta, savePartnerMeta } from './session';
 import { processLocationSample } from './stayDetection';
 import { publishSnapshotToWidgets } from './widgetBridge';
-import { showPersistentNotification } from './notifications';
+import { showPersistentNotification, sendGeofenceNotification } from './notifications';
+import { loadGeofences } from './geofence';
 import { haversineDistance } from './geo';
 import { getMyMood } from './mood';
 import { syncLiveActivityFromSnapshot } from './liveActivity';
@@ -233,6 +236,139 @@ export async function stopBackgroundTracking(): Promise<void> {
   const isRunning = await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME).catch(() => false);
   if (isRunning) await Location.stopLocationUpdatesAsync(LOCATION_TASK_NAME);
 }
+
+/** ---------- 系统级地理围栏（区域监测：被杀唤醒 + 离开/回来提醒） ----------
+ * 原理与 ZAI 的「重大位置变化」一致，用的是 iOS/Android 公开的 CLCircularRegion 系统监测：
+ *  1) App 被手动划掉杀死后，系统仍会监测围栏，进出时唤醒 App 执行本任务；
+ *  2) 任务里立即上报一次当前位置 → 伴侣端看到更新（穷人版「不点开也更新」）；
+ *  3) 以本机当前位置动态布置一个「移动探测圈」，走出圈即被唤醒并重新布置，
+ *     形成「走到哪跟到哪」的伪连续唤醒，逼近 ZAI 的实时效果（无 APNs 下的上限）。
+ *  4) 用户设置的常用地点（家/公司等）进出时发离开/回来提醒。
+ */
+
+/** 移动探测圈的唯一标识，避免与用户常用地点围栏混淆 */
+const MOVE_PROBE_ID = 'tongxing-move-probe';
+TaskManager.defineTask(GEOFENCE_TASK_NAME, async ({ data, error }) => {
+  if (error) {
+    console.warn('[同行] 围栏任务错误:', error.message);
+    return;
+  }
+  try {
+    const event = data as {
+      eventType?: number;
+      region?: { identifier?: string; latitude?: number; longitude?: number; radius?: number };
+    } | null;
+    const identifier = event?.region?.identifier ?? '';
+    const eventType = event?.eventType;
+    const isEnter = eventType === Location.LocationGeofencingEventType.Enter;
+    const isExit = eventType === Location.LocationGeofencingEventType.Exit;
+
+    // ① 无论进出，都趁被系统唤醒的机会取一次位置并上报（核心：被杀后也能更新）
+    let sample: LocationSample | null = null;
+    if (hasNativeLocation()) {
+      const c = await getNativePosition(6000).catch(() => null);
+      if (c) sample = await sampleFromCoords(c);
+    }
+    if (!sample) {
+      const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }).catch(() => null);
+      if (loc?.coords) sample = await toSample(loc);
+    }
+    if (sample) {
+      // 上报 + 刷新伴侣快照/小组件/锁屏，一次搞定（内部去重，不会重复写库）
+      await handleLocationUpdate(sample);
+      // 重新以最新位置布置移动探测圈（走出旧圈后需要换新圈继续探测）
+      await armMoveProbe(sample.latitude, sample.longitude);
+    }
+
+    // ② 用户常用地点围栏：进入/离开时发提醒
+    if (identifier && identifier !== MOVE_PROBE_ID && (isEnter || isExit)) {
+      const fences = await loadGeofences().catch(() => []);
+      const fence = fences.find((f) => f.id === identifier);
+      if (fence) {
+        await sendGeofenceNotification(fence.name, fence.emoji, isEnter);
+      }
+    }
+  } catch (e) {
+    console.warn('[同行] 围栏任务处理失败:', e);
+  }
+});
+
+/** 重新布置系统围栏：用户常用地点 + 以本机当前位置为中心的移动探测圈 */
+export async function refreshSystemGeofences(): Promise<boolean> {
+  // 安卓：原生前台服务已能保证后台定位，围栏只用于提醒；仍注册以便被杀后唤醒
+  const granted = await isBackgroundPermissionGranted().catch(() => false);
+  if (!granted) return false;
+
+  const regions: Location.LocationRegion[] = [];
+  const fences = await loadGeofences().catch(() => []);
+  for (const f of fences) {
+    regions.push({
+      identifier: f.id,
+      latitude: f.latitude,
+      longitude: f.longitude,
+      radius: Math.max(100, f.radius),
+      notifyOnEnter: true,
+      notifyOnExit: true,
+    });
+  }
+
+  // 移动探测圈：围绕本机当前位置。iOS 系统围栏上限 20 个，留足空间。
+  const here = await getBestPosition();
+  if (here) {
+    const lat = 'coords' in here ? here.coords.latitude : here.latitude;
+    const lon = 'coords' in here ? here.coords.longitude : here.longitude;
+    regions.push({
+      identifier: MOVE_PROBE_ID,
+      latitude: lat,
+      longitude: lon,
+      radius: MOVE_PROBE_RADIUS_METERS,
+      notifyOnEnter: false,
+      notifyOnExit: true, // 只在走出探测圈时唤醒，避免频繁进圈
+    });
+  }
+
+  try {
+    await Location.startGeofencingAsync(GEOFENCE_TASK_NAME, regions.slice(0, 20));
+    return true;
+  } catch (e) {
+    console.warn('[同行] 系统围栏注册失败:', e);
+    return false;
+  }
+}
+
+/** 仅重新布置移动探测圈（围栏任务被唤醒后调用，避免整表重建） */
+async function armMoveProbe(lat: number, lon: number): Promise<void> {
+  try {
+    const fences = await loadGeofences().catch(() => []);
+    const regions: Location.LocationRegion[] = fences.slice(0, 19).map((f) => ({
+      identifier: f.id,
+      latitude: f.latitude,
+      longitude: f.longitude,
+      radius: Math.max(100, f.radius),
+      notifyOnEnter: true,
+      notifyOnExit: true,
+    }));
+    regions.push({
+      identifier: MOVE_PROBE_ID,
+      latitude: lat,
+      longitude: lon,
+      radius: MOVE_PROBE_RADIUS_METERS,
+      notifyOnEnter: false,
+      notifyOnExit: true,
+    });
+    await Location.startGeofencingAsync(GEOFENCE_TASK_NAME, regions);
+  } catch (e) {
+    console.warn('[同行] 重布移动探测圈失败:', e);
+  }
+}
+
+export async function stopSystemGeofences(): Promise<void> {
+  try {
+    const running = await Location.hasStartedGeofencingAsync(GEOFENCE_TASK_NAME).catch(() => false);
+    if (running) await Location.stopGeofencingAsync(GEOFENCE_TASK_NAME);
+  } catch {}
+}
+
 
 export async function isBackgroundTrackingActive(): Promise<boolean> {
   // 安卓：以原生前台服务是否运行为准
