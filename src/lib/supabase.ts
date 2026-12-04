@@ -24,6 +24,8 @@ if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
  * AsyncStorage 在覆盖安装（相同 bundle id）时数据保留，能保证账号 ID 稳定。
  */
 const AUTH_KEY_PREFIX = 'sb-auth-';
+/** v79：独立的 token 镜像 key，作为覆盖安装/重装后恢复原匿名账号的锚点（不依赖 Supabase 自身存储） */
+const AUTH_MIRROR_KEY = 'tongxing.auth.token-mirror.v1';
 const secureStorage = {
   getItem: async (key: string): Promise<string | null> => {
     try {
@@ -67,10 +69,84 @@ export const supabase = createClient(
 
 /** ---------- 认证（匿名登录，无需手机号） ---------- */
 
+/**
+ * v79：每次拿到有效会话就把最新 token 镜像到独立 key。
+ * 原因：原生常驻服务会在 App 后台自动续期并轮换 refresh_token 写回原生存储，
+ * JS 侧 Supabase session 里的 refresh_token 会随之失效。覆盖安装 / 重装后
+ * 若直接用旧 session 读取失败，就需要一份可信凭证恢复原匿名账号。
+ */
+supabase.auth.onAuthStateChange((_event, session) => {
+  if (session?.access_token && session?.refresh_token && session.user) {
+    void AsyncStorage.setItem(AUTH_MIRROR_KEY, JSON.stringify({
+      accessToken: session.access_token,
+      refreshToken: session.refresh_token,
+      userId: session.user.id,
+    })).catch(() => {});
+  }
+});
+
+/** v79：从安卓原生读取已被续期的最新凭证（原生是后台续期的权威方） */
+async function readNativeTokens(): Promise<{ accessToken: string; refreshToken: string; userId: string } | null> {
+  if (Platform.OS !== 'android') return null;
+  try {
+    const m = (NativeModules as any)?.ScreenCapture;
+    if (!m || typeof m.getTokens !== 'function') return null;
+    const raw = await m.getTokens();
+    if (!raw) return null;
+    const o = JSON.parse(raw);
+    if (!o?.accessToken || !o?.refreshToken) return null;
+    return { accessToken: o.accessToken, refreshToken: o.refreshToken, userId: o.myUserId || '' };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * v79：尝试用可信凭证恢复原匿名账号，绝不新建 user。
+ * 优先级：① 安卓原生续期后的最新 token（最权威）→ ② JS 镜像 token。
+ * 只有这些凭证都不可用时，才在 ensureSignedIn 里走 signInAnonymously 新建。
+ */
+async function restoreExistingSession(): Promise<string | null> {
+  const candidates: Array<{ accessToken: string; refreshToken: string }> = [];
+  const native = await readNativeTokens();
+  if (native) candidates.push({ accessToken: native.accessToken, refreshToken: native.refreshToken });
+  try {
+    const raw = await AsyncStorage.getItem(AUTH_MIRROR_KEY);
+    if (raw) {
+      const o = JSON.parse(raw);
+      if (o?.accessToken && o?.refreshToken) {
+        // 避免与原生重复尝试同一份
+        if (!candidates.some((c) => c.refreshToken === o.refreshToken)) {
+          candidates.push({ accessToken: o.accessToken, refreshToken: o.refreshToken });
+        }
+      }
+    }
+  } catch {}
+  for (const c of candidates) {
+    try {
+      const { error } = await supabase.auth.setSession({
+        access_token: c.accessToken,
+        refresh_token: c.refreshToken,
+      });
+      if (!error) {
+        const { data } = await supabase.auth.getSession();
+        if (data.session?.user) return data.session.user.id;
+      }
+    } catch {}
+  }
+  return null;
+}
+
 export async function ensureSignedIn(): Promise<string> {
   const { data } = await supabase.auth.getSession();
   if (data.session?.user) return data.session.user.id;
 
+  // 覆盖安装 / 重装 / token 被原生轮换后旧 session 失效：先尝试恢复原账号，
+  // 保住 user_id = 保住邀请码 = 不用解绑重绑（这是本次修复的核心）。
+  const restored = await restoreExistingSession();
+  if (restored) return restored;
+
+  // 实在没有可信凭证（首次安装）才新建匿名账号。
   const { data: signIn, error } = await supabase.auth.signInAnonymously();
   if (error) throw new Error('登录失败：' + error.message);
   if (!signIn.session?.user) throw new Error('登录失败：未获取到用户信息');
