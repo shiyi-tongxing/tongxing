@@ -98,6 +98,15 @@ AppState.addEventListener('change', (state) => { foregroundActive = state === 'a
  */
 let lastReportedSample: LocationSample | null = null;
 
+/**
+ * v80 省电：本机最近一次「采集到」的坐标（无论是否写库都更新）。
+ * 专供算距离使用——采集层每 15s/60s 都在跑，这个缓存始终是新鲜的，
+ * 因此算距离不必再临时开一次 Highest GPS（对方位置每次更新都会触发算距离，
+ * 过去因此每 60 秒白开一次最高精度 GPS，是后台耗电大头）。
+ * 与 lastReportedSample 分开：后者是写库基准，静止时必须保持旧值以累积位移。
+ */
+let lastAcquiredSample: LocationSample | null = null;
+
 export async function startForegroundTracking(): Promise<void> {
   if (foregroundSub || nativeSub) return;
   const granted = await isBackgroundPermissionGranted();
@@ -221,7 +230,9 @@ export async function startBackgroundTracking(): Promise<boolean> {
   }
 
   await Location.startLocationUpdatesAsync(LOCATION_TASK_NAME, {
-    accuracy: Location.Accuracy.High,
+    // v80 省电：High≈10m 会让 iOS 后台持续开 GPS 芯片（实测 4 小时耗 41% 电）；
+    // Balanced≈100m 按需融合 GPS/WiFi/基站，位置共享 + 80m 停留判定完全够用，耗电大幅下降。
+    accuracy: Location.Accuracy.Balanced,
     timeInterval: LOCATION_INTERVAL_MS,
     distanceInterval: LOCATION_ACCURACY,
     showsBackgroundLocationIndicator: Platform.OS === 'ios',
@@ -361,25 +372,37 @@ export async function isBackgroundTrackingActive(): Promise<boolean> {
  * 也会因精度/时间差算出几十米误差。
  */
 export async function getOneShotLocation(): Promise<LocationSample | null> {
-  // 缓存有效期 3 分钟：正常前台 15 秒上报一次，缓存始终是新鲜的高精度坐标；
-  // 若长时间上报失败则用实时定位兜底，避免拿旧坐标算距离。
-  if (lastReportedSample && Date.now() - lastReportedSample.recordedAt < 180_000) {
+  // v80 省电：优先用「最近采集坐标」缓存。采集层每 15s/60s 都在跑，
+  // 这个缓存几乎总是新鲜；用它算距离不必临时开 GPS。
+  // 有效期放宽到 10 分钟——静止时本机坐标本就不变，用几分钟前的坐标算距离
+  // 误差可忽略，但能避免后台每次被触发算距离都白开一次 Highest GPS。
+  const now = Date.now();
+  if (lastAcquiredSample && now - lastAcquiredSample.recordedAt < 600_000) {
+    return lastAcquiredSample;
+  }
+  if (lastReportedSample && now - lastReportedSample.recordedAt < 600_000) {
     return lastReportedSample;
   }
+  // 缓存确实过期（长时间没采集，如刚启动）才实时定位兜底。
+  // 兜底精度从 Highest 降到 Balanced：算距离无需米级精度，Balanced 省电得多。
   const fg = await Location.getForegroundPermissionsAsync();
   if (fg.status !== 'granted') return null;
   // 安卓优先用原生定位（绕开 GMS），荣耀/华为等机型的唯一可行路径
   if (hasNativeLocation()) {
     const c = await getNativePosition(6000);
-    if (c) return await sampleFromCoords(c);
+    if (c) {
+      const s = await sampleFromCoords(c);
+      lastAcquiredSample = s;
+      return s;
+    }
   }
   try {
-    const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Highest });
-    return await toSample(loc);
-  } catch {
-    // Highest 在室内偶尔取不到，退一步用 Balanced，总比没有强
     const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-    return await toSample(loc);
+    const s = await toSample(loc);
+    lastAcquiredSample = s;
+    return s;
+  } catch {
+    return lastReportedSample;
   }
 }
 
@@ -602,6 +625,10 @@ export async function handleLocationUpdate(sample: LocationSample): Promise<void
   if (Number.isFinite(ts) && ts > 0 && Math.abs(ts - lastHandledRecordedAt) < 1500) return;
   if (Number.isFinite(ts) && ts > 0) lastHandledRecordedAt = ts;
 
+  // v80：每次采集都更新算距离缓存（即使双阈值跳过写库）。采集层照常跑，
+  // 这个坐标始终新鲜，算距离时就不必再临时开 GPS。
+  lastAcquiredSample = sample;
+
   // 第 1 步：上报自己的位置。独立于 handling 锁，绝不因为刷新伴侣数据而被跳过。
   await ensureSignedIn();
   await publishMyLocation(sample);
@@ -615,15 +642,18 @@ export async function handleLocationUpdate(sample: LocationSample): Promise<void
     if (!partnerId) return;
 
     // 拉取伴侣最新位置和停留，刷新小组件与通知
-    const [loc, stay, meta, myLoc] = await Promise.all([
+    // v80 省电：算距离直接用「本次采集到的 sample」，不再额外开一次 Highest GPS。
+    // 过去 v77 静止跳过写库后 lastReportedSample 缓存过期，getOneShotLocationSafe()
+    // 会每次后台唤醒都新开一次最高精度 GPS（4 小时多耗一大截电）。sample 就是刚采到的
+    // 本机位置，与上报口径一致，用它算距离更准且零额外定位开销。
+    const [loc, stay, meta] = await Promise.all([
       getLatestLocation(partnerId),
       getCurrentStay(partnerId),
       getPartnerMetaFresh(partnerId),
-      getOneShotLocationSafe(),
     ]);
     if (!loc) return;
 
-    const snapshot = buildSnapshot(loc, stay, meta.name, meta.emoji, myLoc);
+    const snapshot = buildSnapshot(loc, stay, meta.name, meta.emoji, sample);
     // 桌面小组件 / 锁屏 / 通知栏默认开启：不再受历史开关值影响
     await publishSnapshotToWidgets(snapshot);
     // v64：通知只保留悄悄话，位置常驻通知改为极简保活内容（不再显示位置/停留）
