@@ -25,22 +25,6 @@ export const LOCATION_INTERVAL_MS = 60_000;
 /** 前台定位时间间隔（毫秒） */
 export const FOREGROUND_INTERVAL_MS = 15_000;
 
-/**
- * v77 · 双阈值上报（借鉴 OwnTracks / LocationShare）：
- * 采集层照常跑（前台 15s / 后台 60s，保活不受影响），但写库层加双阈值判定：
- *   - 位移 ≥ REPORT_DISTANCE_METERS 米 → 立即写库（动得多报得勤，实时性）
- *   - 或 距上次成功写库 ≥ REPORT_MAX_INTERVAL_MS 毫秒 → 写库（静止兜底心跳，防止对方看到离线）
- * 二者是「或」关系，任一满足就上报，静止且未到上限时跳过写库以省电省流量。
- * 时间上限必须远小于 LIVE_THRESHOLD_MS（30 分钟），否则会被判定为离线。
- */
-export const REPORT_DISTANCE_METERS = 100;
-export const REPORT_MAX_INTERVAL_MS = 5 * 60_000;      // 后台静止兜底：5 分钟
-export const REPORT_MAX_INTERVAL_FOREGROUND_MS = 30_000; // 前台静止兜底：30 秒
-/** 电量自适应：低电量时放宽阈值更省电（位移×1.5、时间×2） */
-export const LOW_BATTERY_THRESHOLD = 20;
-export const LOW_BATTERY_DISTANCE_MULTIPLIER = 1.5;
-export const LOW_BATTERY_INTERVAL_MULTIPLIER = 2;
-
 /** 定位精度：High 耗电但准确，Balanced 较省电 */
 export const LOCATION_ACCURACY = 100; // meters
 

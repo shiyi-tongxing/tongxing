@@ -2,7 +2,7 @@ import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import * as Battery from 'expo-battery';
 import * as Network from 'expo-network';
-import { Linking, Platform, NativeEventEmitter, NativeModules, AppState } from 'react-native';
+import { Linking, Platform, NativeEventEmitter, NativeModules } from 'react-native';
 import {
   getNativePosition,
   startNativeContinuous,
@@ -18,16 +18,10 @@ import {
   FOREGROUND_INTERVAL_MS,
   GEOFENCE_TASK_NAME,
   LIVE_THRESHOLD_MS,
-  LOW_BATTERY_DISTANCE_MULTIPLIER,
-  LOW_BATTERY_INTERVAL_MULTIPLIER,
-  LOW_BATTERY_THRESHOLD,
   LOCATION_ACCURACY,
   LOCATION_INTERVAL_MS,
   LOCATION_TASK_NAME,
   MOVE_PROBE_RADIUS_METERS,
-  REPORT_DISTANCE_METERS,
-  REPORT_MAX_INTERVAL_FOREGROUND_MS,
-  REPORT_MAX_INTERVAL_MS,
 } from './config';
 import { ensureSignedIn, getLatestLocation, getCurrentStay, publishLocation, getPartnerProfile } from './supabase';
 import { loadSettings } from './settings';
@@ -85,11 +79,6 @@ export async function isBackgroundPermissionGranted(): Promise<boolean> {
 let foregroundSub: Location.LocationSubscription | null = null;
 /** 原生持续定位订阅（国产 ROM 绕开 GMS 用），与 expo 订阅二选一 */
 let nativeSub: { remove: () => void } | null = null;
-/** APP 是否真正在前台（跟随 AppState，决定双阈值用前台短兜底还是后台长兜底） */
-let foregroundActive = AppState.currentState === 'active';
-// 切后台后前台追踪仍保持定位连续，但双阈值必须按后台省电档走，故直接监听 AppState
-AppState.addEventListener('change', (state) => { foregroundActive = state === 'active'; });
-
 /**
  * 本机最后一次「成功上报」的高精度坐标。
  * 用它算距离，与对方数据库里的坐标口径一致（双方都是各自上报的 Highest 坐标），
@@ -410,53 +399,17 @@ export async function getOneShotLocation(): Promise<LocationSample | null> {
 export let lastPublishError: string | null = null;
 export let lastPublishOkAt = 0;
 
-/** v77 双阈值决策：true=本次写库，false=跳过（静止且未到时间上限，省电省流量）
- *  采集层照常运行（保活不受影响），这里只决定「要不要写云端」。
- *  force=true 用于主动上报/改心情/围栏唤醒/首报，一律绕过节流。
- */
-function shouldWriteLocation(sample: LocationSample, force: boolean): boolean {
-  if (force) return true;
-  if (!lastReportedSample) return true; // 首次必须写
-
-  const lowBattery = sample.batteryLevel != null && sample.batteryLevel <= LOW_BATTERY_THRESHOLD;
-  const distThreshold = REPORT_DISTANCE_METERS * (lowBattery ? LOW_BATTERY_DISTANCE_MULTIPLIER : 1);
-  const timeThreshold = (foregroundActive ? REPORT_MAX_INTERVAL_FOREGROUND_MS : REPORT_MAX_INTERVAL_MS)
-    * (lowBattery ? LOW_BATTERY_INTERVAL_MULTIPLIER : 1);
-
-  const moved = haversineDistance(
-    lastReportedSample.latitude, lastReportedSample.longitude,
-    sample.latitude, sample.longitude,
-  );
-  let elapsed = Date.now() - lastReportedSample.recordedAt;
-  // 设备时间被手动回调会让 elapsed 变负 → 视为达标，避免永久不写库
-  if (!Number.isFinite(elapsed) || elapsed < 0) elapsed = timeThreshold;
-  // 位移达标 或 时间兜底达标 → 写库。静止且都没到 → 跳过（但采集/停留判定照常）
-  // moved 为 NaN（坐标异常）时按"已达位移"处理，宁可多写也不能漏报
-  return (Number.isFinite(moved) ? moved >= distThreshold : true) || elapsed >= timeThreshold;
-}
-
-/** 最近一次因双阈值跳过写库的时间，供诊断展示 */
-export let lastThrottledAt = 0;
-
 /**
  * 上报自己的位置到云端（独立于 handling 锁）。
  * 关键：写库绝不能被「刷新伴侣数据」的大锁跳过——否则前台/后台追踪并发时
  * 本次上报会被 `if (handling) return` 直接丢弃，表现为「能读不能发」。
- * force=true 绕过双阈值节流（主动上报/心情/围栏唤醒/首报）。
+ * 回退 v77 双阈值：恢复「每次采集都写库」的之前模式，不再按位移/时间跳过写库。
  */
-async function publishMyLocation(sample: LocationSample, force = false): Promise<void> {
+async function publishMyLocation(sample: LocationSample): Promise<void> {
   try {
     const settings = await loadSettings();
     if (!settings.shareMyLocation) {
       lastPublishError = '共享开关关闭，未上报';
-      return;
-    }
-    // 停留判定每次采集都跑，与是否写 locations 表无关（静止时停留时长必须继续增长）
-    await processLocationSample(sample);
-
-    // v77 双阈值：静止且未到兜底时间时跳过写库（采集/停留/保活均无影响）
-    if (!shouldWriteLocation(sample, force)) {
-      lastThrottledAt = Date.now();
       return;
     }
     const result = await publishLocation(sample);
@@ -466,8 +419,10 @@ async function publishMyLocation(sample: LocationSample, force = false): Promise
     }
     lastPublishError = null;
     lastPublishOkAt = Date.now();
-    // 缓存这次成功上报的高精度坐标，供算距离与双阈值判定复用（与对方位置同口径）
+    // 缓存这次成功上报的坐标，供算距离时复用（与对方位置同口径）
     lastReportedSample = sample;
+    // 停留判定每次采集都跑
+    await processLocationSample(sample);
   } catch (e) {
     lastPublishError = e instanceof Error ? e.message : String(e);
     console.warn('[同行] 上报位置失败:', e);
@@ -548,9 +503,9 @@ export async function publishCurrentLocationOnce(): Promise<void> {
       lastPublishError = `取定位失败：${lastLocateError ?? '未知'}`;
       return;
     }
-    // 直接写库，不走 handling 锁；主动上报强制绕过双阈值节流，确保切前台立刻可见
+    // 直接写库，不走 handling 锁，确保切前台立刻可见
     const sample = 'coords' in loc ? await toSample(loc as Location.LocationObject) : await sampleFromCoords(loc as NativeCoords);
-    await publishMyLocation(sample, true);
+    await publishMyLocation(sample);
   } catch (e) {
     lastPublishError = `上报异常：${e instanceof Error ? e.message : String(e)}`;
     console.warn('[同行] 主动上报位置失败:', e);
@@ -760,5 +715,5 @@ export async function publishMoodNow(): Promise<void> {
   const loc = await getBestPosition();
   if (!loc) return;
   const sample = 'coords' in loc ? await toSample(loc as Location.LocationObject) : await sampleFromCoords(loc as NativeCoords);
-  await publishMyLocation(sample, true); // 心情变更要对方立刻看到，绕过双阈值
+  await publishMyLocation(sample); // 心情变更要对方立刻看到
 }

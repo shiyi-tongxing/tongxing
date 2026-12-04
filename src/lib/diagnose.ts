@@ -6,7 +6,7 @@ import * as Location from 'expo-location';
 import { supabase, getMyUserId, probeWriteLocation } from './supabase';
 import { getPartnerId } from './session';
 import { loadSettings } from './settings';
-import { publishCurrentLocationOnce, lastPublishError, lastLocateError, isBackgroundTrackingActive, lastPublishOkAt, lastThrottledAt } from './location';
+import { publishCurrentLocationOnce, lastPublishError, lastLocateError, isBackgroundTrackingActive, lastPublishOkAt } from './location';
 import { detectDeviceFamily, deviceModelLabel } from './device';
 import { getNativePosition, getNativeProviderInfo, hasNativeLocation } from './nativeLocation';
 import { diagnoseLiveActivity } from './liveActivity';
@@ -236,7 +236,7 @@ export async function runDiagnose(): Promise<DiagResult> {
     `后台服务：${bgTracking}`,
     `灵动岛：${liveActivity}`,
     `最近一次上报：${lastOk}`,
-    `智能省电上报：v77 双阈值（移动100m/静止5分钟兜底，低电量自动放宽）${lastThrottledAt > 0 ? `；最近一次跳过 ${Math.round((Date.now() - lastThrottledAt) / 1000)} 秒前` : ''}`,
+    `上报模式：每次采集都写库（之前模式）`,
     `①取定位自检：${locateProbe}`,
     `②直接写库自检：${writeProbe}`,
     `③完整上报测试：${publishResult}`,
