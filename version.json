@@ -1,19 +1,19 @@
 {
   "android": {
     "platform": "android",
-    "version_code": 80,
-    "version_label": "v80",
+    "version_code": 81,
+    "version_label": "v81",
     "min_supported_code": 1,
-    "changelog": "省电优化：后台定位从持续高精度GPS改为按需定位，算距离不再反复开GPS。静止时耗电大幅下降，定位精度与实时性基本不变。",
+    "changelog": "修复更新弹窗点「去更新」没反应的问题：现在会自动复制下载链接和提取码，并明确提示；新增「复制下载链接」按钮，浏览器打不开也能手动下载。",
     "download_url": "https://pan.baidu.com/s/1tfPWyAWDuonN0Q13DZ4qnA",
     "extract_code": "5201"
   },
   "ios": {
     "platform": "ios",
-    "version_code": 80,
-    "version_label": "v80",
+    "version_code": 81,
+    "version_label": "v81",
     "min_supported_code": 1,
-    "changelog": "大幅降低后台耗电：iPhone 后台不再持续开高精度GPS，改为按需融合定位；算距离复用已有坐标，不再每次额外开GPS。屏幕关闭静置时耗电明显下降。",
+    "changelog": "修复更新弹窗点「去更新」没反应的问题：现在会自动复制下载链接和提取码，并明确提示；新增「复制下载链接」按钮，浏览器打不开也能手动下载。",
     "download_url": "https://pan.baidu.com/s/1tfPWyAWDuonN0Q13DZ4qnA",
     "extract_code": "5201"
   }

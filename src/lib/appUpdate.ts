@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform, Linking } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
 import { supabase } from './supabase';
 import { APP_VERSION_CODE } from './appVersion';
 
@@ -100,10 +101,36 @@ export async function ignoreUpdate(versionCode: number): Promise<void> {
   try { await AsyncStorage.setItem(KEY_IGNORED, String(versionCode)); } catch {}
 }
 
-/** 打开网盘链接，自动带上 4 位提取码（百度网盘支持 ?pwd=）。 */
-export async function openUpdateDownload(info: UpdateInfo): Promise<void> {
-  if (!info.downloadUrl) return;
+/**
+ * 构造带提取码的完整下载链接（百度网盘支持 ?pwd=）。
+ * v81：抽成独立函数，便于弹窗展示与复制，避免“点更新没反应”。
+ */
+export function buildDownloadUrl(info: UpdateInfo): string {
+  if (!info.downloadUrl) return '';
   const sep = info.downloadUrl.includes('?') ? '&' : '?';
-  const url = info.extractCode ? `${info.downloadUrl}${sep}pwd=${info.extractCode}` : info.downloadUrl;
-  try { await Linking.openURL(url); } catch {}
+  return info.extractCode ? `${info.downloadUrl}${sep}pwd=${info.extractCode}` : info.downloadUrl;
+}
+
+/**
+ * 打开网盘下载页。
+ * v81 修复“点更新没反应”：
+ *  1) 先把完整链接+提取码复制到剪贴板——即使外部浏览器拉起失败，用户也能手动粘贴下载；
+ *  2) 用 canOpenURL 预判，能打开就打开；
+ *  3) 返回是否成功拉起外部链接，让弹窗给出明确反馈，绝不静默失败。
+ */
+export async function openUpdateDownload(info: UpdateInfo): Promise<boolean> {
+  const url = buildDownloadUrl(info);
+  if (!url) return false;
+  // 兜底：无论能否拉起浏览器，都把链接写进剪贴板
+  try {
+    await Clipboard.setStringAsync(`${url}\n提取码：${info.extractCode}`);
+  } catch {}
+  try {
+    const canOpen = await Linking.canOpenURL(url);
+    if (!canOpen) return false;
+    await Linking.openURL(url);
+    return true;
+  } catch {
+    return false;
+  }
 }

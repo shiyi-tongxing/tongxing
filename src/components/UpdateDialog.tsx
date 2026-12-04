@@ -1,10 +1,10 @@
 import React from 'react';
 import {
-  Modal, View, Text, TouchableOpacity, StyleSheet, ScrollView, Linking, Platform,
+  Modal, View, Text, TouchableOpacity, StyleSheet, ScrollView, Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
-import { ignoreUpdate, openUpdateDownload, type UpdateInfo } from '@/lib/appUpdate';
+import { ignoreUpdate, openUpdateDownload, buildDownloadUrl, type UpdateInfo } from '@/lib/appUpdate';
 
 interface Props {
   info: UpdateInfo;
@@ -16,8 +16,23 @@ export default function UpdateDialog({ info, onClose }: Props) {
   const [hint, setHint] = React.useState('');
 
   const goUpdate = async () => {
-    await openUpdateDownload(info);
-    onClose();
+    const opened = await openUpdateDownload(info);
+    if (opened) {
+      // 已拉起浏览器：链接与提取码已复制到剪贴板，提示用户即可，不再直接关闭
+      setHint('已打开浏览器，链接和提取码也已复制，粘贴即可下载');
+    } else {
+      // v81：浏览器拉起失败时绝不静默——保留弹窗并明确告知手动步骤
+      setHint('未能自动打开浏览器，下载链接和提取码已复制，请打开浏览器粘贴下载');
+    }
+  };
+  const copyLink = async () => {
+    const url = buildDownloadUrl(info);
+    try {
+      await Clipboard.setStringAsync(`${url}\n提取码：${info.extractCode}`);
+      setHint('下载链接和提取码已复制，去浏览器粘贴即可');
+    } catch {
+      setHint(`${url}\n提取码：${info.extractCode}`);
+    }
   };
   const copyCode = async () => {
     try {
@@ -61,6 +76,10 @@ export default function UpdateDialog({ info, onClose }: Props) {
           <TouchableOpacity style={styles.primary} onPress={goUpdate}>
             <Text style={styles.primaryText}>去更新</Text>
           </TouchableOpacity>
+          <TouchableOpacity style={styles.copyLink} onPress={copyLink}>
+            <Ionicons name="link-outline" size={15} color="#FF5C8A" />
+            <Text style={styles.copyLinkText}>复制下载链接</Text>
+          </TouchableOpacity>
           {!info.force && (
             <TouchableOpacity style={styles.secondary} onPress={later}>
               <Text style={styles.secondaryText}>以后再说</Text>
@@ -68,8 +87,8 @@ export default function UpdateDialog({ info, onClose }: Props) {
           )}
           <Text style={styles.tip}>
             {Platform.OS === 'ios'
-              ? '下载后请用 Sideloadly / AltStore 重新签名安装，数据不会丢。'
-              : '下载后直接安装覆盖即可，数据不会丢。'}
+              ? '如未自动跳转，请点「复制下载链接」后到浏览器打开；下载后用 Sideloadly / AltStore 重新签名安装，数据不会丢。'
+              : '如未自动跳转，请点「复制下载链接」后到浏览器打开；下载后直接安装覆盖即可，数据不会丢。'}
           </Text>
         </View>
       </View>
@@ -93,6 +112,8 @@ const styles = StyleSheet.create({
   hint: { alignSelf: 'flex-start', fontSize: 12, color: '#2E9B6B', marginTop: 4, marginBottom: 6 },
   primary: { width: '100%', backgroundColor: '#FF5C8A', borderRadius: 12, paddingVertical: 13, alignItems: 'center', marginTop: 12 },
   primaryText: { color: '#fff', fontSize: 15, fontWeight: '700' },
+  copyLink: { width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 11, marginTop: 6, borderRadius: 12, borderWidth: 1, borderColor: '#FFC9D8' },
+  copyLinkText: { color: '#FF5C8A', fontSize: 14, fontWeight: '600' },
   secondary: { width: '100%', paddingVertical: 12, alignItems: 'center', marginTop: 4 },
   secondaryText: { color: '#8A757C', fontSize: 14 },
   tip: { fontSize: 11, color: '#B0A0A6', textAlign: 'center', marginTop: 8, lineHeight: 16 },
