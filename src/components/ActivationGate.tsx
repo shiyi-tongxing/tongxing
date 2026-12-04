@@ -17,6 +17,15 @@ export default function ActivationGate({ children }: { children: React.ReactNode
   const [code, setCode] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState('');
+  const [copiedQQ, setCopiedQQ] = React.useState(false);
+
+  const copyQQ = async () => {
+    try {
+      await Clipboard.setStringAsync('29333039');
+      setCopiedQQ(true);
+      setTimeout(() => setCopiedQQ(false), 1800);
+    } catch {}
+  };
 
   React.useEffect(() => {
     let alive = true;
@@ -103,14 +112,16 @@ export default function ActivationGate({ children }: { children: React.ReactNode
         </View>
 
         <View style={styles.foot}>
-          <Text style={styles.footText}>激活码问题请联系卖家 · 请勿共享激活码</Text>
+          <Text style={styles.footText}>还没有激活码？购买后联系卖家获取</Text>
           <TouchableOpacity
-            onPress={async () => {
-              try { await Clipboard.setStringAsync(''); } catch {}
-            }}
+            onPress={() => { void copyQQ(); }}
+            activeOpacity={0.7}
           >
-            <Text style={styles.footLink}>如何获取激活码？</Text>
+            <Text style={styles.footLink}>
+              {copiedQQ ? '✓ QQ 已复制：29333039' : '联系 QQ：29333039（点此复制）'}
+            </Text>
           </TouchableOpacity>
+          <Text style={styles.footTip}>请勿共享激活码，一个码仅供一对情侣使用</Text>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -153,5 +164,6 @@ const styles = StyleSheet.create({
   hint: { marginTop: 14, fontSize: 12, color: '#B08A97', lineHeight: 18, textAlign: 'center' },
   foot: { marginTop: 36, alignItems: 'center' },
   footText: { fontSize: 12, color: '#C0A0AC' },
-  footLink: { marginTop: 10, fontSize: 13, color: '#FF5C8A' },
+  footLink: { marginTop: 10, fontSize: 14, fontWeight: '600', color: '#FF5C8A' },
+  footTip: { marginTop: 12, fontSize: 11, color: '#C0A0AC', textAlign: 'center' },
 });
