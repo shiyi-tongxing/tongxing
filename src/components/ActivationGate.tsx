@@ -18,6 +18,7 @@ export default function ActivationGate({ children }: { children: React.ReactNode
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState('');
   const [copiedQQ, setCopiedQQ] = React.useState(false);
+  const [offline, setOffline] = React.useState(false);
 
   const copyQQ = async () => {
     try {
@@ -29,11 +30,32 @@ export default function ActivationGate({ children }: { children: React.ReactNode
 
   React.useEffect(() => {
     let alive = true;
-    void checkActivation().then((res) => {
+    // 超时兜底：网络差时 supabase RPC 可能长时间挂起不返回，promise 既不 resolve
+    // 也不 reject，finally 也等不到 → 8 秒后强制结束验证，显示激活页（可重试）。
+    const timer = setTimeout(() => {
       if (!alive) return;
-      setActive(res.active);
-    });
-    return () => { alive = false; };
+      setActive(false);
+      setOffline(true);
+      setChecking(false);
+    }, 8000);
+    // finally 必须无条件结束 checking：checkActivation 内部任何未捕获异常都不能
+    // 让界面永远卡在「正在验证授权」。
+    void checkActivation()
+      .then((res) => {
+        if (!alive) return;
+        setActive(res.active);
+        setOffline(res.reason === 'offline');
+        setChecking(false);
+      })
+      .catch(() => {
+        if (!alive) return;
+        setActive(false);
+        setChecking(false);
+      })
+      .finally(() => {
+        if (alive) clearTimeout(timer);
+      });
+    return () => { alive = false; clearTimeout(timer); };
   }, []);
 
   const doRedeem = async () => {
@@ -76,6 +98,14 @@ export default function ActivationGate({ children }: { children: React.ReactNode
             {`本软件采用一码一授权，一个激活码可供一对情侣的两台设备使用。\n激活码随购买后由卖家提供。`}
           </Text>
         </View>
+
+        {offline && (
+          <View style={styles.offlineBox}>
+            <Text style={styles.offlineText}>
+              当前连接不到授权服务器，请检查网络后重试；若你已激活过，联网后会自动恢复。
+            </Text>
+          </View>
+        )}
 
         <View style={styles.card}>
           <Text style={styles.label}>激活码</Text>
@@ -155,6 +185,11 @@ const styles = StyleSheet.create({
     letterSpacing: 1.5, backgroundColor: '#FFF9FB',
   },
   error: { marginTop: 10, color: '#E5484D', fontSize: 13 },
+  offlineBox: {
+    backgroundColor: '#FFF3D6', borderRadius: 12, padding: 12, marginBottom: 16,
+    borderWidth: 1, borderColor: '#FFE0A3',
+  },
+  offlineText: { color: '#9A6B1F', fontSize: 12, lineHeight: 18 },
   button: {
     marginTop: 18, height: 50, borderRadius: 12, backgroundColor: '#FF5C8A',
     justifyContent: 'center', alignItems: 'center',

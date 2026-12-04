@@ -1,19 +1,19 @@
 {
   "android": {
     "platform": "android",
-    "version_code": 82,
-    "version_label": "v82",
+    "version_code": 83,
+    "version_label": "v83",
     "min_supported_code": 1,
-    "changelog": "新增服务端激活码：一码授权一对情侣两台设备，安装包被转发也无法使用；老用户自动豁免无需输码；封码后即时失效。其余功能不变。",
+    "changelog": "修复激活页一直显示「正在验证授权」无法进入的问题；增加网络超时兜底与离线提示。其余功能不变。",
     "download_url": "https://pan.baidu.com/s/1m8LBPSPJvg7b54R6f--BKg",
     "extract_code": "5201"
   },
   "ios": {
     "platform": "ios",
-    "version_code": 82,
-    "version_label": "v82",
+    "version_code": 83,
+    "version_label": "v83",
     "min_supported_code": 1,
-    "changelog": "新增服务端激活码：一码授权一对情侣两台设备，安装包被转发也无法使用；老用户自动豁免无需输码；封码后即时失效。其余功能不变。",
+    "changelog": "修复激活页一直显示「正在验证授权」无法进入的问题；增加网络超时兜底与离线提示。其余功能不变。",
     "download_url": "https://pan.baidu.com/s/1m8LBPSPJvg7b54R6f--BKg",
     "extract_code": "5201"
   }
