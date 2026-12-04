@@ -1,19 +1,19 @@
 {
   "android": {
     "platform": "android",
-    "version_code": 81,
-    "version_label": "v81",
+    "version_code": 82,
+    "version_label": "v82",
     "min_supported_code": 1,
-    "changelog": "1、定位改回之前模式：取消持续高精度+双阈值先到先报，恢复每次采集都写库，减少发热耗电。2、修复更新弹窗点「去更新」没反应：自动复制下载链接+提取码并明确提示，新增复制下载链接按钮。",
+    "changelog": "新增服务端激活码：一码授权一对情侣两台设备，安装包被转发也无法使用；老用户自动豁免无需输码；封码后即时失效。其余功能不变。",
     "download_url": "https://pan.baidu.com/s/1FGBhrtVGLYAFk7pk9BMrtg",
     "extract_code": "5201"
   },
   "ios": {
     "platform": "ios",
-    "version_code": 81,
-    "version_label": "v81",
+    "version_code": 82,
+    "version_label": "v82",
     "min_supported_code": 1,
-    "changelog": "1、定位改回之前模式：取消持续高精度+双阈值先到先报，恢复每次采集都写库，减少发热耗电。2、修复更新弹窗点「去更新」没反应：自动复制下载链接+提取码并明确提示，新增复制下载链接按钮。",
+    "changelog": "新增服务端激活码：一码授权一对情侣两台设备，安装包被转发也无法使用；老用户自动豁免无需输码；封码后即时失效。其余功能不变。",
     "download_url": "https://pan.baidu.com/s/1FGBhrtVGLYAFk7pk9BMrtg",
     "extract_code": "5201"
   }

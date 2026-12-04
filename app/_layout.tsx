@@ -6,6 +6,7 @@ import { PartnerProvider } from '@/hooks/usePartner';
 import { useScreenShareGlobal } from '@/hooks/useScreenShareGlobal';
 import { useMeetingDetection } from '@/hooks/useMeetingDetection';
 import ErrorBoundary from '@/components/ErrorBoundary';
+import ActivationGate from '@/components/ActivationGate';
 import UpdateDialog from '@/components/UpdateDialog';
 import { checkForUpdate, type UpdateInfo } from '@/lib/appUpdate';
 
@@ -57,9 +58,11 @@ function AppShell() {
 export default function RootLayout() {
   return (
     <ErrorBoundary>
-      <PartnerProvider>
-        <AppShell />
-      </PartnerProvider>
+      <ActivationGate>
+        <PartnerProvider>
+          <AppShell />
+        </PartnerProvider>
+      </ActivationGate>
     </ErrorBoundary>
   );
 }

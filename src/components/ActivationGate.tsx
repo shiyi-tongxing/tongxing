@@ -1,0 +1,157 @@
+import React from 'react';
+import {
+  View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator,
+  ScrollView, KeyboardAvoidingView, Platform,
+} from 'react-native';
+import * as Clipboard from 'expo-clipboard';
+import { checkActivation, redeemActivationCode, REDEEM_ERROR_TEXT } from '@/lib/activation';
+
+/**
+ * v82 服务端激活码闸门。
+ * 包住整个 AppShell：未激活时只显示本界面，激活后才渲染真正的 APP。
+ * 老用户由服务端自动豁免，无感升级；新设备必须输入激活码。
+ */
+export default function ActivationGate({ children }: { children: React.ReactNode }) {
+  const [checking, setChecking] = React.useState(true);
+  const [active, setActive] = React.useState(false);
+  const [code, setCode] = React.useState('');
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState('');
+
+  React.useEffect(() => {
+    let alive = true;
+    void checkActivation().then((res) => {
+      if (!alive) return;
+      setActive(res.active);
+    });
+    return () => { alive = false; };
+  }, []);
+
+  const doRedeem = async () => {
+    if (busy) return;
+    setError('');
+    setBusy(true);
+    const res = await redeemActivationCode(code);
+    setBusy(false);
+    if (res.ok) {
+      setActive(true);
+    } else {
+      setError(REDEEM_ERROR_TEXT[res.reason] ?? '激活失败，请重试');
+    }
+  };
+
+  if (checking) {
+    return (
+      <View style={[styles.screen, styles.center]}>
+        <ActivityIndicator size="large" color="#FF5C8A" />
+        <Text style={styles.checkingText}>正在验证授权…</Text>
+      </View>
+    );
+  }
+
+  if (active) return <>{children}</>;
+
+  return (
+    <KeyboardAvoidingView
+      style={styles.screen}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    >
+      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+        <View style={styles.hero}>
+          <Text style={styles.logo}>同行</Text>
+          <View style={styles.lockBadge}>
+            <Text style={styles.lockIcon}>🔒</Text>
+          </View>
+          <Text style={styles.title}>请输入激活码</Text>
+          <Text style={styles.subtitle}>
+            {`本软件采用一码一授权，一个激活码可供一对情侣的两台设备使用。\n激活码随购买后由卖家提供。`}
+          </Text>
+        </View>
+
+        <View style={styles.card}>
+          <Text style={styles.label}>激活码</Text>
+          <TextInput
+            style={styles.input}
+            placeholder="例如 TX-AB3D7K9Q"
+            placeholderTextColor="#C9A8B6"
+            value={code}
+            onChangeText={(t) => { setCode(t.toUpperCase()); setError(''); }}
+            autoCapitalize="characters"
+            autoCorrect={false}
+            editable={!busy}
+            returnKeyType="go"
+            onSubmitEditing={doRedeem}
+          />
+          {!!error && <Text style={styles.error}>{error}</Text>}
+
+          <TouchableOpacity
+            style={[styles.button, busy && styles.buttonDisabled]}
+            onPress={doRedeem}
+            disabled={busy || !code.trim()}
+            activeOpacity={0.85}
+          >
+            {busy ? (
+              <ActivityIndicator color="#fff" size="small" />
+            ) : (
+              <Text style={styles.buttonText}>激 活</Text>
+            )}
+          </TouchableOpacity>
+
+          <Text style={styles.hint}>
+            激活成功后，同一激活码可在对象手机上再激活一次（共 2 台）。
+          </Text>
+        </View>
+
+        <View style={styles.foot}>
+          <Text style={styles.footText}>激活码问题请联系卖家 · 请勿共享激活码</Text>
+          <TouchableOpacity
+            onPress={async () => {
+              try { await Clipboard.setStringAsync(''); } catch {}
+            }}
+          >
+            <Text style={styles.footLink}>如何获取激活码？</Text>
+          </TouchableOpacity>
+        </View>
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: '#FFF8FA' },
+  center: { justifyContent: 'center', alignItems: 'center' },
+  checkingText: { marginTop: 16, color: '#9B6B7B', fontSize: 14 },
+  scroll: { flexGrow: 1, paddingHorizontal: 28, paddingTop: 64, paddingBottom: 40 },
+  hero: { alignItems: 'center', marginBottom: 32 },
+  logo: { fontSize: 30, fontWeight: '800', color: '#FF5C8A', letterSpacing: 2 },
+  lockBadge: {
+    marginTop: 18, width: 76, height: 76, borderRadius: 38,
+    backgroundColor: '#FFE4EC', justifyContent: 'center', alignItems: 'center',
+  },
+  lockIcon: { fontSize: 36 },
+  title: { marginTop: 20, fontSize: 22, fontWeight: '700', color: '#3A2A30' },
+  subtitle: {
+    marginTop: 10, fontSize: 13, color: '#9B6B7B', lineHeight: 21, textAlign: 'center',
+  },
+  card: {
+    backgroundColor: '#fff', borderRadius: 18, padding: 22,
+    shadowColor: '#FF5C8A', shadowOpacity: 0.08, shadowRadius: 16, elevation: 3,
+  },
+  label: { fontSize: 13, fontWeight: '600', color: '#7A5560', marginBottom: 10 },
+  input: {
+    height: 52, borderWidth: 1.5, borderColor: '#FFD3DF', borderRadius: 12,
+    paddingHorizontal: 16, fontSize: 18, fontWeight: '700', color: '#3A2A30',
+    letterSpacing: 1.5, backgroundColor: '#FFF9FB',
+  },
+  error: { marginTop: 10, color: '#E5484D', fontSize: 13 },
+  button: {
+    marginTop: 18, height: 50, borderRadius: 12, backgroundColor: '#FF5C8A',
+    justifyContent: 'center', alignItems: 'center',
+  },
+  buttonDisabled: { opacity: 0.5 },
+  buttonText: { color: '#fff', fontSize: 16, fontWeight: '700', letterSpacing: 4 },
+  hint: { marginTop: 14, fontSize: 12, color: '#B08A97', lineHeight: 18, textAlign: 'center' },
+  foot: { marginTop: 36, alignItems: 'center' },
+  footText: { fontSize: 12, color: '#C0A0AC' },
+  footLink: { marginTop: 10, fontSize: 13, color: '#FF5C8A' },
+});
