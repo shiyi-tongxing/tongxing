@@ -5,7 +5,7 @@
     "version_label": "v81",
     "min_supported_code": 1,
     "changelog": "1、定位改回之前模式：取消持续高精度+双阈值先到先报，恢复每次采集都写库，减少发热耗电。2、修复更新弹窗点「去更新」没反应：自动复制下载链接+提取码并明确提示，新增复制下载链接按钮。",
-    "download_url": "https://pan.baidu.com/s/1tfPWyAWDuonN0Q13DZ4qnA",
+    "download_url": "https://pan.baidu.com/s/1FGBhrtVGLYAFk7pk9BMrtg",
     "extract_code": "5201"
   },
   "ios": {
@@ -14,7 +14,7 @@
     "version_label": "v81",
     "min_supported_code": 1,
     "changelog": "1、定位改回之前模式：取消持续高精度+双阈值先到先报，恢复每次采集都写库，减少发热耗电。2、修复更新弹窗点「去更新」没反应：自动复制下载链接+提取码并明确提示，新增复制下载链接按钮。",
-    "download_url": "https://pan.baidu.com/s/1tfPWyAWDuonN0Q13DZ4qnA",
+    "download_url": "https://pan.baidu.com/s/1FGBhrtVGLYAFk7pk9BMrtg",
     "extract_code": "5201"
   }
 }
