@@ -5,7 +5,7 @@
     "version_label": "v83",
     "min_supported_code": 1,
     "changelog": "修复激活页一直显示「正在验证授权」无法进入的问题；增加网络超时兜底与离线提示。其余功能不变。",
-    "download_url": "https://pan.baidu.com/s/1m8LBPSPJvg7b54R6f--BKg",
+    "download_url": "https://pan.baidu.com/s/1pbj6b5ox8ym_5LShu1RCeQ",
     "extract_code": "5201"
   },
   "ios": {
@@ -14,7 +14,7 @@
     "version_label": "v83",
     "min_supported_code": 1,
     "changelog": "修复激活页一直显示「正在验证授权」无法进入的问题；增加网络超时兜底与离线提示。其余功能不变。",
-    "download_url": "https://pan.baidu.com/s/1m8LBPSPJvg7b54R6f--BKg",
+    "download_url": "https://pan.baidu.com/s/1pbj6b5ox8ym_5LShu1RCeQ",
     "extract_code": "5201"
   }
 }
