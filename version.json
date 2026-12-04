@@ -5,7 +5,7 @@
     "version_label": "v80",
     "min_supported_code": 1,
     "changelog": "省电优化：后台定位从持续高精度GPS改为按需定位，算距离不再反复开GPS。静止时耗电大幅下降，定位精度与实时性基本不变。",
-    "download_url": "https://pan.baidu.com/s/1WytmIMRBa-O2Yd6dSKd5Kg",
+    "download_url": "https://pan.baidu.com/s/1tfPWyAWDuonN0Q13DZ4qnA",
     "extract_code": "5201"
   },
   "ios": {
@@ -14,7 +14,7 @@
     "version_label": "v80",
     "min_supported_code": 1,
     "changelog": "大幅降低后台耗电：iPhone 后台不再持续开高精度GPS，改为按需融合定位；算距离复用已有坐标，不再每次额外开GPS。屏幕关闭静置时耗电明显下降。",
-    "download_url": "https://pan.baidu.com/s/1WytmIMRBa-O2Yd6dSKd5Kg",
+    "download_url": "https://pan.baidu.com/s/1tfPWyAWDuonN0Q13DZ4qnA",
     "extract_code": "5201"
   }
 }
