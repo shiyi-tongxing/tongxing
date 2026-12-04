@@ -13,7 +13,9 @@ import { APP_VERSION_CODE } from './appVersion';
 const KEY_IGNORED = 'tongxing.update.ignored.v1';
 const KEY_LAST_SHOWN = 'tongxing.update.lastShown.v1';
 const CHECK_INTERVAL = 12 * 60 * 60 * 1000; // 12 小时内不重复弹同一版本
-const VERSION_JSON_URL = 'https://cdn.jsdelivr.net/gh/shiyi-tongxing/tongxing@main/version.json';
+// v80：去掉 @main——jsDelivr 对 @分支 引用的缓存 purge 无效，会长期卡在旧版本；
+// 不带 @main 的默认分支路径 purge 正常、可随时清缓存强制刷新。
+const VERSION_JSON_URL = 'https://cdn.jsdelivr.net/gh/shiyi-tongxing/tongxing/version.json';
 
 export interface UpdateInfo {
   versionCode: number;
