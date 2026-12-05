@@ -72,7 +72,10 @@ async function buildPayload(snap: PartnerSnapshot): Promise<Record<string, any>>
   let distanceText = '';
   if (snap.distanceMeters != null) {
     const d = snap.distanceMeters;
-    distanceText = d < 1000 ? `${Math.round(d)}m` : `${(d / 1000).toFixed(1)}km`;
+    // v88：50 米内（含）显示「就在你身边」，不再显示具体米数；超过 50m 仍按原格式显示
+    distanceText = d <= 50
+      ? '就在你身边'
+      : (d < 1000 ? `${Math.round(d)}m` : `${(d / 1000).toFixed(1)}km`);
   }
 
   let stayText = '';
