@@ -78,10 +78,10 @@ function toInfo(v: RemoteVersion): UpdateInfo | null {
 
 /** 检查是否有新版本。返回 null 表示不提示（离线 / 已是最新 / 已忽略 / 12h 内弹过）。 */
 export async function checkForUpdate(): Promise<UpdateInfo | null> {
-  // iOS 已转向 TestFlight 分发：更新由 TestFlight App 自身管理（有新包会推送更新通知），
-  // APP 内不再弹网盘下载 / 侧载提示，避免 TestFlight 用户被引导去下载未签名 IPA。
-  // Android 仍为网盘 APK 分发，保持原有更新检查不变。
-  if (Platform.OS === 'ios') return null;
+  // 当前仍在侧载分发阶段（用户决定暂不上架 TestFlight），iOS 与 Android 一样走网盘更新提示，
+  // 保证侧载用户能收到新版本通知。将来上架 TestFlight 时，取消下面这行的注释即可：
+  // iOS 更新由 TestFlight App 自身管理，不再弹网盘 / 侧载提示。
+  // if (Platform.OS === 'ios') return null;
   let info: UpdateInfo | null = null;
   try {
     const remote = await readRemote();
