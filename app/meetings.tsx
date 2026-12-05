@@ -129,6 +129,35 @@ export default function MeetingsScreen() {
     }
   };
 
+  const handlePickFromAlbum = async (meetingId: string) => {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      Alert.alert('需要相册权限', '请在系统设置里允许访问相册，才能挑选照片');
+      return;
+    }
+    setAddingPhotoFor(meetingId);
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        allowsEditing: true,
+        quality: 0.7,
+        base64: true,
+        exif: false,
+        mediaTypes: ['images'],
+      });
+      if (result.canceled || !result.assets?.[0]?.base64) return;
+      const base64 = result.assets[0].base64;
+      setBusy(true);
+      const next = await addMeetingPhoto(data, meetingId, base64);
+      setData(next);
+      refreshPhotoUrls(next);
+    } catch (e: any) {
+      Alert.alert('照片保存失败', e?.message ?? '请检查网络后重试');
+    } finally {
+      setBusy(false);
+      setAddingPhotoFor(null);
+    }
+  };
+
   const handleRemovePhoto = (meeting: Meeting, photo: MeetingPhoto) => {
     Alert.alert('删除照片', '确定删除这张照片吗？', [
       { text: '取消' },
@@ -209,6 +238,14 @@ export default function MeetingsScreen() {
                 <Text style={styles.photoAddText}>拍照</Text>
               </>
             )}
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.photoAdd}
+            onPress={() => void handlePickFromAlbum(item.id)}
+            disabled={addingPhotoFor === item.id || busy}
+          >
+            <Ionicons name="images-outline" size={22} color={theme.colors.primary} />
+            <Text style={styles.photoAddText}>相册</Text>
           </TouchableOpacity>
         </View>
         {item.photos.length > 0 && (
