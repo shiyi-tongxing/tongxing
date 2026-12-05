@@ -6,7 +6,6 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
-import * as FileSystem from 'expo-file-system/legacy';
 import { theme } from '@/theme';
 import ZoomableImageView from '@/components/ZoomableImageView';
 import BeautyEditor from '@/components/BeautyEditor';
@@ -165,6 +164,9 @@ export default function MeetingsScreen() {
     if (!meetingId || !result.uri) return;
     setBusy(true);
     try {
+      // v89：按需 require，避免启动期加载 expo-file-system 原生模块
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const FileSystem = require('expo-file-system/legacy') as typeof import('expo-file-system/legacy');
       const base64 = await FileSystem.readAsStringAsync(result.uri, { encoding: 'base64' });
       const next = await addMeetingPhoto(data, meetingId, base64);
       setData(next);
