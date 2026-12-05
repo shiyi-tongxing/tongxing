@@ -81,7 +81,7 @@ export function PartnerMap({ snapshot, moodEmoji }: Props) {
 
   // 地图内部诊断（maperror）与瓦片渲染检测（tilecheck）统一入口。
   const onMessage = (event: { nativeEvent: { data: string } }) => {
-    let msg: { type?: string; loaded?: number; msg?: string } = {};
+    let msg: { type?: string; loaded?: number; h?: number; msg?: string } = {};
     try { msg = JSON.parse(event.nativeEvent.data); } catch { return; }
 
     if (msg.type === 'maperror') {
@@ -97,6 +97,9 @@ export function PartnerMap({ snapshot, moodEmoji }: Props) {
     }
 
     if (msg.type !== 'tilecheck') return;
+    // v86：容器高度为 0 说明 iOS 首次布局还没撑开，不算真正失败——
+    // 让 WebView 内的 ResizeObserver/fixSize 继续处理，这里不触发重建。
+    if ((msg.h ?? -1) <= 0) return;
     if ((msg.loaded ?? 0) > 0) {
       everRendered.current = true;
       reloadAttempts.current = 0;
@@ -151,6 +154,8 @@ export function PartnerMap({ snapshot, moodEmoji }: Props) {
         onShouldStartLoadWithRequest={() => true}
         onMessage={onMessage}
         onLoadEnd={() => {
+          // v86：加载完成后再补一次尺寸重算（iOS 首次布局此刻通常已撑开）
+          webRef.current?.injectJavaScript(`try{window.__fixMapSize && window.__fixMapSize();}catch(e){}`);
           // 兜底注入 Leaflet（若尚未注入）
           webRef.current?.injectJavaScript(fallbackInject);
           // 补发位置与心情图标（首次挂载时 effect 可能早于加载）
@@ -267,6 +272,29 @@ ${leafletJs}
         zoomControl:false, attributionControl:false,
         touchZoom:true, scrollWheelZoom:true, doubleClickZoom:true, boxZoom:true, tapping:false
       }).setView([initLat, initLon], ${DEFAULT_ZOOM});
+      window.__map = map;
+      // v86 关键修复：iOS WKWebView 嵌在 ScrollView 里首次布局时 #map 高度常为 0，
+      // Leaflet 按 0 尺寸初始化 → 瓦片不加载 → 白屏（有数据但一片空白）。
+      // 容器撑开后 Leaflet 不会自己知道，必须主动 invalidateSize() 通知重算。
+      function fixSize(){
+        try {
+          var el = document.getElementById('map');
+          if (map && el && el.clientHeight > 0 && el.clientWidth > 0) {
+            map.invalidateSize({ animate:false, pan:false });
+          }
+        } catch(e){}
+      }
+      window.__fixMapSize = fixSize;
+      fixSize();
+      setTimeout(fixSize, 0);
+      setTimeout(fixSize, 120);
+      setTimeout(fixSize, 400);
+      setTimeout(fixSize, 1000);
+      setTimeout(fixSize, 2000);
+      // 容器尺寸一旦变化（如从 0 撑到 300px）立即重算，这是根治白屏的核心
+      if (window.ResizeObserver) {
+        try { new ResizeObserver(fixSize).observe(document.getElementById('map')); } catch(e){}
+      }
       L.tileLayer('${tileUrl}', {
         ${tileSubdomains} maxZoom: ${isAbroad ? '19' : '18'}, minZoom: 3
       }).addTo(map);
@@ -310,8 +338,15 @@ ${leafletJs}
         window.__updatePartner(window.__target[0], window.__target[1], window.__target[2]);
       }
       // 瓦片渲染检测（给网络瓦片一点加载时间）
+      // v86：把容器高度一起回报，0 高度时即使瓦片数为 0 也先重算尺寸再判定，
+      // 避免 iOS 首次布局时序导致误判为失败/白屏。
       setTimeout(function(){
-        post({type:'tilecheck', loaded: document.querySelectorAll('img.leaflet-tile-loaded').length});
+        var el = document.getElementById('map');
+        var h = el ? el.clientHeight : 0;
+        fixSize();
+        setTimeout(function(){
+          post({type:'tilecheck', loaded: document.querySelectorAll('img.leaflet-tile-loaded').length, h: h});
+        }, 300);
       }, 2500);
     } catch(e) {
       post({type:'maperror', msg:'init:'+String(e)});
