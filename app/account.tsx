@@ -79,7 +79,25 @@ export default function AccountScreen() {
         ]);
       }
     } catch (e: any) {
-      Alert.alert('操作失败', e.message ?? '请稍后重试');
+      if (e?.code === 'EMAIL_ALREADY_REGISTERED' && mode === 'link') {
+        Alert.alert(
+          '这个邮箱已经注册过',
+          `${e.message}\n\n要现在切到「已有账号登录」吗？`,
+          [
+            { text: '我再想想', style: 'cancel' },
+            {
+              text: '去登录',
+              onPress: () => {
+                setMode('login');
+                setPassword('');
+                setConfirmPwd('');
+              },
+            },
+          ],
+        );
+      } else {
+        Alert.alert('操作失败', e.message ?? '请稍后重试');
+      }
     } finally {
       setBusy(false);
     }
