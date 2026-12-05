@@ -1,19 +1,19 @@
 {
   "android": {
     "platform": "android",
-    "version_code": 85,
-    "version_label": "v85",
+    "version_code": 86,
+    "version_label": "v86",
     "min_supported_code": 1,
-    "changelog": "修复卸载重装/换机后激活码报「已绑定两台设备」无法重新激活的问题（设备识别+僵尸名额回收，需同时执行新版 SQL）。其余功能不变。",
+    "changelog": "修复偶发地图白屏（地图容器首次布局高度为 0 导致瓦片不加载，已加入尺寸重算机制）；优化邮箱已注册时的中文提示与一键跳转登录。其余功能不变。",
     "download_url": "https://pan.baidu.com/s/1jXI9UBhlykVy4T7J221_kg",
     "extract_code": "5201"
   },
   "ios": {
     "platform": "ios",
-    "version_code": 85,
-    "version_label": "v85",
+    "version_code": 86,
+    "version_label": "v86",
     "min_supported_code": 1,
-    "changelog": "修复卸载重装/换机后激活码报「已绑定两台设备」无法重新激活的问题（设备识别+僵尸名额回收，需同时执行新版 SQL）。其余功能不变。",
+    "changelog": "修复偶发地图白屏（地图容器首次布局高度为 0 导致瓦片不加载，已加入尺寸重算机制）；优化邮箱已注册时的中文提示与一键跳转登录。其余功能不变。",
     "download_url": "https://pan.baidu.com/s/1jXI9UBhlykVy4T7J221_kg",
     "extract_code": "5201"
   }
