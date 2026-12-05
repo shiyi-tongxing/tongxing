@@ -332,9 +332,12 @@ export async function publishLocation(sample: LocationSample): Promise<PublishRe
   const lat = safeNum(sample.latitude);
   const lng = safeNum(sample.longitude);
   if (lat == null || lng == null) return { ok: false, error: '定位坐标无效', userId };
-  const tsMs = typeof sample.recordedAt === 'number' && Number.isFinite(sample.recordedAt)
-    ? sample.recordedAt
-    : Date.now();
+  // v92：recorded_at 一律用「上报时刻」，不用坐标自带的 recordedAt。
+  // 原因：安卓静止时系统常返回缓存的 lastKnown 坐标，其 loc.time 是几小时前的旧时间；
+  // 若用它写库，即使 App 每分钟都在心跳上报，数据库里的时间戳也一直停在旧时刻，
+  // 对方端就会误判「位置可能已过期 / 不在线」。用上报时刻可保证心跳时间戳始终新鲜。
+  // 坐标本身不变，距离计算不受影响。
+  const tsMs = Date.now();
   const payload = {
     user_id: userId,
     latitude: lat,
