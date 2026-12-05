@@ -15,7 +15,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.yourname.couplelocation",
-      "buildNumber": "88",
+      "buildNumber": "89",
       "deploymentTarget": "16.1",
       "infoPlist": {
         "UIBackgroundModes": [
