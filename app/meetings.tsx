@@ -8,7 +8,6 @@ import { router } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { theme } from '@/theme';
 import ZoomableImageView from '@/components/ZoomableImageView';
-import BeautyEditor from '@/components/BeautyEditor';
 import {
   loadMeetings, syncMeetingsFromCloud, subscribeMeetings,
   setMyNote, getMyId, getPartnerUserId, addMeetingManual,
@@ -32,11 +31,6 @@ export default function MeetingsScreen() {
   const [addingPhotoFor, setAddingPhotoFor] = useState<string | null>(null);
   const noteDraftRef = useRef<Record<string, string>>({});
   const [, setNoteVersion] = useState(0);
-  // 美颜编辑器状态
-  const [beautyVisible, setBeautyVisible] = useState(false);
-  const [beautyUri, setBeautyUri] = useState<string | null>(null);
-  const photoTargetRef = useRef<string | null>(null);
-  const albumQueueRef = useRef<string[]>([]);
 
   // 汇总所有照片，统一取签名 URL
   const refreshPhotoUrls = (d: MeetingsData) => {
@@ -107,7 +101,6 @@ export default function MeetingsScreen() {
     );
   };
 
-  // 拍照 → 打开美颜编辑器
   const handleTakePhoto = async (meetingId: string) => {
     const perm = await ImagePicker.requestCameraPermissionsAsync();
     if (!perm.granted) {
@@ -118,56 +111,13 @@ export default function MeetingsScreen() {
     try {
       const result = await ImagePicker.launchCameraAsync({
         allowsEditing: true,
-        quality: 0.9,
+        quality: 0.7,
+        base64: true,
         exif: false,
       });
-      if (result.canceled || !result.assets?.[0]?.uri) return;
-      photoTargetRef.current = meetingId;
-      setBeautyUri(result.assets[0].uri);
-      setBeautyVisible(true);
-    } finally {
-      setAddingPhotoFor(null);
-    }
-  };
-
-  // 从相册选（可多选）→ 逐张打开美颜编辑器
-  const handlePickFromAlbum = async (meetingId: string) => {
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) {
-      Alert.alert('需要相册权限', '请在系统设置里允许「同行」访问相册');
-      return;
-    }
-    setAddingPhotoFor(meetingId);
-    try {
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        allowsMultipleSelection: true,
-        selectionLimit: 9,
-        quality: 0.9,
-        exif: false,
-      });
-      if (result.canceled || !result.assets?.length) return;
-      // 记下待上传队列，逐张走美颜
-      albumQueueRef.current = result.assets.map((a) => a.uri);
-      photoTargetRef.current = meetingId;
-      const first = albumQueueRef.current.shift();
-      if (first) { setBeautyUri(first); setBeautyVisible(true); }
-    } finally {
-      setAddingPhotoFor(null);
-    }
-  };
-
-  // 美颜确认 → 转成 base64 上传，若相册还有剩余则继续下一张
-  const handleBeautyDone = async (result: { uri: string; beautified: boolean }) => {
-    setBeautyVisible(false);
-    const meetingId = photoTargetRef.current;
-    if (!meetingId || !result.uri) return;
-    setBusy(true);
-    try {
-      // v89：按需 require，避免启动期加载 expo-file-system 原生模块
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const FileSystem = require('expo-file-system/legacy') as typeof import('expo-file-system/legacy');
-      const base64 = await FileSystem.readAsStringAsync(result.uri, { encoding: 'base64' });
+      if (result.canceled || !result.assets?.[0]?.base64) return;
+      const base64 = result.assets[0].base64;
+      setBusy(true);
       const next = await addMeetingPhoto(data, meetingId, base64);
       setData(next);
       refreshPhotoUrls(next);
@@ -175,14 +125,7 @@ export default function MeetingsScreen() {
       Alert.alert('照片保存失败', e?.message ?? '请检查网络后重试');
     } finally {
       setBusy(false);
-      // 相册多图：继续下一张
-      const nextUri = albumQueueRef.current.shift();
-      if (nextUri) {
-        setTimeout(() => { setBeautyUri(nextUri); setBeautyVisible(true); }, 100);
-      } else {
-        photoTargetRef.current = null;
-        setBeautyUri(null);
-      }
+      setAddingPhotoFor(null);
     }
   };
 
@@ -267,17 +210,9 @@ export default function MeetingsScreen() {
               </>
             )}
           </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.photoAdd}
-            onPress={() => void handlePickFromAlbum(item.id)}
-            disabled={addingPhotoFor === item.id || busy}
-          >
-            <Ionicons name="images-outline" size={22} color={theme.colors.primary} />
-            <Text style={styles.photoAddText}>相册</Text>
-          </TouchableOpacity>
         </View>
         {item.photos.length > 0 && (
-          <Text style={styles.photoHint}>点照片放大 · 长按删除 · 拍照/相册自动美颜</Text>
+          <Text style={styles.photoHint}>点照片放大 · 长按删除</Text>
         )}
 
         {/* 双方趣事 */}
@@ -352,21 +287,6 @@ export default function MeetingsScreen() {
       />
 
       <ZoomableImageView visible={!!zoomUri} uri={zoomUri} onClose={() => setZoomUri(null)} />
-      <BeautyEditor
-        visible={beautyVisible}
-        imageUri={beautyUri}
-        onDone={(r) => void handleBeautyDone(r)}
-        onCancel={() => {
-          setBeautyVisible(false);
-          const nextUri = albumQueueRef.current.shift();
-          if (nextUri) {
-            setTimeout(() => { setBeautyUri(nextUri); setBeautyVisible(true); }, 100);
-          } else {
-            photoTargetRef.current = null;
-            setBeautyUri(null);
-          }
-        }}
-      />
       {busy && (
         <View style={styles.busyMask}><ActivityIndicator size="large" color={theme.colors.primary} /></View>
       )}
