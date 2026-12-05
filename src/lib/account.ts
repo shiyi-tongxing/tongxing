@@ -9,7 +9,7 @@
  * 不能一次传 email+password，否则报 "New password should be different from the old password"。
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { supabase, ensureSignedIn } from './supabase';
+import { supabase, ensureSignedIn, ensureSessionHealthy } from './supabase';
 
 const PENDING_PASSWORD_KEY = 'couplelocation.pending_password';
 
@@ -55,8 +55,16 @@ function mapAuthError(msg: string): string {
 
 /** 读取当前账号状态 */
 export async function getAccountInfo(): Promise<AccountInfo> {
-  const { data } = await supabase.auth.getUser();
-  const user = data.user;
+  // v84：先恢复/续期会话。getUser() 在 token 过期时内部会自动 refresh，
+  // 若 refresh_token 已被原生服务轮换过，会抛 "Invalid Refresh Token: Already Used"。
+  // ensureSessionHealthy 会先注入原生最新凭证并刷新，消除这个竞态。
+  await ensureSessionHealthy();
+  // 本地 session 优先（user 元数据齐全，且不触发联网刷新）；失败再联网 getUser。
+  let user = (await supabase.auth.getSession().then((s) => s.data.session?.user)) ?? null;
+  if (!user) {
+    const { data } = await supabase.auth.getUser();
+    user = data.user ?? null;
+  }
   if (!user) {
     return { userId: null, email: null, isAnonymous: false, isEmailLinked: false, emailVerified: false };
   }
@@ -117,9 +125,9 @@ export async function linkEmailToAccount(email: string, password: string): Promi
  * 返回是否完成（若邮箱仍未确认则返回 false，提示继续等）。
  */
 export async function finishEmailLink(): Promise<{ done: boolean; message: string }> {
-  // 刷新会话，拿到最新的邮箱验证状态
-  const { data: refreshed, error: refreshErr } = await supabase.auth.refreshSession();
-  if (refreshErr) throw new Error(mapAuthError(refreshErr.message));
+  // v84：先健康恢复会话（含 token 续期 + 原生凭证注入），替代裸 refreshSession，
+  // 避免 refresh_token 已被轮换时报 "Invalid Refresh Token: Already Used"。
+  await ensureSessionHealthy();
   const info = await getAccountInfo();
   if (!info.email) throw new Error('还没有关联邮箱，请先完成第一步绑定');
   if (!info.emailVerified) {
