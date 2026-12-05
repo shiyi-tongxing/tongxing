@@ -22,14 +22,14 @@ const DEFAULT_ZOOM = 15;
  * 地图组件：WebView 内联 Leaflet + 高德瓦片。
  * 不依赖 Google Play 服务（GMS），国内安卓机（华为/小米等）可正常显示；iOS 同样适用。
  *
- * v59 关键修复（iOS 白屏）：
- *  旧版把 150KB 的 Leaflet JS 直接内联进 HTML，整个 loadHTMLString 字符串约 162KB。
- *  iOS WKWebView 加载这种超大内联 HTML 时脚本偶发/持续不执行，导致地图完全白屏
- *  （连不依赖瓦片的 marker 都没有）。
- *  v59 改为：HTML 只保留 CSS + 初始化脚本（约 16KB），Leaflet JS 走 WKWebView 专用
- *  注入通道 injectedJavaScriptBeforeContentLoaded，并在 onLoadEnd 二次兜底注入；
- *  初始化脚本轮询等待 window.L 就绪后再建图，彻底摆脱大字符串加载限制。
- *  同时增加 maperror 诊断回传与自动重建。
+ * v84 关键修复（iOS 27 时好时坏白屏）：
+ *  v59 把 Leaflet JS 从 HTML 里拆出去，改走 injectedJavaScriptBeforeContentLoaded 注入，
+ *  再靠 init 脚本轮询 window.L。这套「注入 + 轮询」在 iOS WKWebView 上存在竞态：
+ *  注入脚本与页面脚本的执行先后不稳定，window.L 有时赶不上初始化 → 白屏（时好时坏），
+ *  而安卓不受影响。这正是「苹果偶发白屏、安卓正常」的根因。
+ *  v84 改回：把 Leaflet JS 作为同步 <script> 直接内联进 HTML。脚本同步执行，
+ *  window.L 在初始化脚本运行前必定就绪，彻底消除竞态。安卓同样正常（本来就是内联方案）。
+ *  保留 maperror 诊断、瓦片检测、自动重建、marker/悄悄话/心情等全部功能。
  */
 export function PartnerMap({ snapshot, moodEmoji }: Props) {
   const webRef = useRef<WebView>(null);
@@ -129,8 +129,9 @@ export function PartnerMap({ snapshot, moodEmoji }: Props) {
     return () => clearTimeout(timer);
   }, [renderState, mapKey]);
 
-  // 二次兜底注入：若 injectedJavaScriptBeforeContentLoaded 未生效（window.L 缺失），
-  // 在 onLoadEnd 再注入一次 Leaflet。已注入则跳过，避免重复定义影响已初始化的地图。
+  // v84：Leaflet 已同步内联进 HTML，脚本执行顺序确定，无需再走注入通道。
+  // 保留一个极轻的兜底：仅当 window.L 意外缺失（极端情况）时才在 onLoadEnd 注入，
+  // 正常路径下 window.L 已随 HTML 同步就绪，这段不会触发。
   const fallbackInject = `try{if(!window.L){${leafletJs}}}catch(e){}`;
 
   return (
@@ -139,7 +140,6 @@ export function PartnerMap({ snapshot, moodEmoji }: Props) {
         key={mapKey}
         ref={webRef}
         source={{ html, baseUrl: 'https://vrxpmzashzvuzhbizqph.supabase.co/' }}
-        injectedJavaScriptBeforeContentLoaded={leafletJs}
         style={StyleSheet.absoluteFill}
         originWhitelist={['*']}
         javaScriptEnabled
@@ -236,6 +236,10 @@ html, body, #map { margin:0; padding:0; width:100%; height:100%; overflow:hidden
   display:flex; align-items:center; justify-content:center; font-size:15px; font-weight:700; color:#fff; white-space:nowrap;
   box-shadow:0 4px 14px rgba(255,92,138,0.5); }
 </style>
+<script>
+/* v84：Leaflet 同步内联，window.L 在本脚本执行完必定就绪，消除 iOS 注入竞态 */
+${leafletJs}
+</script>
 </head>
 <body>
 <div id="map"></div>
@@ -251,8 +255,10 @@ html, body, #map { margin:0; padding:0; width:100%; height:100%; overflow:hidden
   }
 
   function boot(){
+    // v84：Leaflet 已同步内联，正常情况 window.L 此刻必定就绪。
+    // 这里的轮询退化为极端兜底（例如某些 WebView 对超大内联脚本延后解析）。
     if (!window.L) {
-      if (++tries < 60) { setTimeout(boot, 50); return; } // 最多等 3 秒，等注入的 Leaflet 就绪
+      if (++tries < 100) { setTimeout(boot, 50); return; } // 最多等 5 秒
       post({type:'maperror', msg:'leaflet_not_loaded'});
       return;
     }
