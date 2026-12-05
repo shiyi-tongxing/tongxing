@@ -156,7 +156,8 @@ struct CoupleLocationWidgetEntryView: View {
                 HStack(spacing: 10) {
                     Label(snap.stayText, systemImage: "clock")
                     if let d = snap.distanceMeters {
-                        Label(d > 1000 ? String(format: "%.1fkm", d/1000) : "\(Int(d))m", systemImage: "location")
+                        // v88：50 米内（含）显示「就在你身边」，超过 50m 按原格式显示
+                        Label(d <= 50 ? "就在你身边" : (d > 1000 ? String(format: "%.1fkm", d/1000) : "\(Int(d))m"), systemImage: "location")
                     }
                 }
                 .font(.caption)
