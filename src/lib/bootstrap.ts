@@ -1,4 +1,4 @@
-import { ensureSignedIn, getMyProfile } from './supabase';
+import { ensureSignedIn, ensureSessionHealthy, getMyProfile } from './supabase';
 import { saveSession } from './session';
 import { restoreStayState, setGeocodeEnabled } from './stayDetection';
 import { loadSettings } from './settings';
@@ -11,6 +11,9 @@ export async function initApp(): Promise<void> {
   initialized = true;
   try {
     await ensureSignedIn();
+    // v84：冷启动时也做一次会话健康恢复——后台冻结期间 token 可能已过期，
+    // ensureSignedIn 只看本地有没有 user、不刷新 token，紧随其后的读写会被拒。
+    await ensureSessionHealthy();
     const [profile, settings] = await Promise.all([getMyProfile(), loadSettings()]);
     setGeocodeEnabled(settings.enableGeocode);
     if (profile) {
