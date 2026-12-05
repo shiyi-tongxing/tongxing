@@ -30,8 +30,13 @@ const RATE_LIMIT_TIP =
 
 function mapAuthError(msg: string): string {
   const m = msg.toLowerCase();
-  if (m.includes('user already registered') || m.includes('already exists') || m.includes('already registered')) {
-    return '这个邮箱已经注册过了，请直接用「已有账号登录」恢复数据';
+  if (
+    m.includes('user already registered') ||
+    m.includes('already been registered') ||
+    m.includes('already registered') ||
+    m.includes('already exists')
+  ) {
+    return '这个邮箱之前已经注册/绑定过了。请点上面的「已有账号登录」，用这个邮箱和当时的密码登录，老数据会自动恢复。如果你想保存的是当前这台设备上的新数据，请换一个没用过的邮箱再绑定。';
   }
   if (m.includes('invalid login credentials')) return '邮箱或密码不对。请确认：①邮箱是否绑定成功过 ②邮箱是否已点确认邮件 ③密码是否正确';
   if (m.includes('email not confirmed')) return '邮箱还没验证，请先去邮箱点开确认邮件，再回来登录';
@@ -111,7 +116,17 @@ export async function linkEmailToAccount(email: string, password: string): Promi
       // 用户回 APP 点「我已点开确认邮件，完成绑定」即可，跳转页能否打开不影响绑定结果。
       res = await tryUpdate(false);
     }
-    if (res.error) throw new Error(mapAuthError(res.error.message));
+    if (res.error) {
+      const raw = res.error.message.toLowerCase();
+      const already =
+        raw.includes('already been registered') ||
+        raw.includes('already registered') ||
+        raw.includes('user already registered') ||
+        raw.includes('already exists');
+      const err: any = new Error(mapAuthError(res.error.message));
+      if (already) err.code = 'EMAIL_ALREADY_REGISTERED';
+      throw err;
+    }
     // 暂存密码，供邮箱确认后设置
     await AsyncStorage.setItem(PENDING_PASSWORD_KEY, password);
   } catch (e) {
