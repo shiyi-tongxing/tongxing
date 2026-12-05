@@ -1,19 +1,19 @@
 {
   "android": {
     "platform": "android",
-    "version_code": 88,
-    "version_label": "v88",
+    "version_code": 89,
+    "version_label": "v89",
     "min_supported_code": 1,
-    "changelog": "新增：见面记录拍照美颜（瘦脸/大眼/磨皮/美白，可选相册照片）与桌面/锁屏小组件距离文案优化——50米内显示「就在你身边」，超过50米仍显示具体距离。见面记录每天只记一次。",
+    "changelog": "修复 v88 部分机型启动闪退/白屏问题（美颜引擎改为按需加载，不再在启动时初始化）。见面记录拍照美颜、相册上传、桌面/锁屏小组件50米内显示「就在你身边」等功能全部保留。",
     "download_url": "https://pan.baidu.com/s/1DSODENR3WQ9scwu4oJHxag",
     "extract_code": "5201"
   },
   "ios": {
     "platform": "ios",
-    "version_code": 88,
-    "version_label": "v88",
+    "version_code": 89,
+    "version_label": "v89",
     "min_supported_code": 1,
-    "changelog": "新增：见面记录拍照美颜（瘦脸/大眼/磨皮/美白，可选相册照片）与桌面/锁屏小组件距离文案优化——50米内显示「就在你身边」，超过50米仍显示具体距离。见面记录每天只记一次。",
+    "changelog": "修复 v88 部分机型启动闪退/白屏问题（美颜引擎改为按需加载，不再在启动时初始化）。见面记录拍照美颜、相册上传、桌面/锁屏小组件50米内显示「就在你身边」等功能全部保留。",
     "download_url": "https://pan.baidu.com/s/1DSODENR3WQ9scwu4oJHxag",
     "extract_code": "5201"
   }
