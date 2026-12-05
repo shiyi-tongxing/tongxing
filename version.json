@@ -5,7 +5,7 @@
     "version_label": "v91",
     "min_supported_code": 1,
     "changelog": "新增：见面记录支持从相册挑选照片上传（拍照按钮旁新增「相册」按钮）。沿用稳定版 base64 上传方式，未引入美颜引擎，启动更稳定。保留小组件距离 50 米内显示「就在你身边」、见面记录每天一次。",
-    "download_url": "https://pan.baidu.com/s/1g9MD1ExQ43ByN4tZTJFWTw",
+    "download_url": "https://pan.baidu.com/s/1nIRXcE1rFFL_5Zo7fZW0ow",
     "extract_code": "5201"
   },
   "ios": {
@@ -14,7 +14,7 @@
     "version_label": "v91",
     "min_supported_code": 1,
     "changelog": "新增：见面记录支持从相册挑选照片上传（拍照按钮旁新增「相册」按钮）。沿用稳定版 base64 上传方式，未引入美颜引擎，启动更稳定。保留小组件距离 50 米内显示「就在你身边」、见面记录每天一次。",
-    "download_url": "https://pan.baidu.com/s/1g9MD1ExQ43ByN4tZTJFWTw",
+    "download_url": "https://pan.baidu.com/s/1nIRXcE1rFFL_5Zo7fZW0ow",
     "extract_code": "5201"
   }
 }
