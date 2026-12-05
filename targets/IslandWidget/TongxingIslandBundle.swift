@@ -19,7 +19,7 @@ struct TongxingIslandLiveActivity: Widget {
         ActivityConfiguration(for: IslandAttributes.self) { context in
             // MARK: 锁屏 / 通知横幅视图
             // 透明模式：苹果不允许 Live Activity 渲染用户自定义图片（会被系统压成黑/灰底），
-            // 因此改为让卡片底色透明、直接透出锁屏壁纸颜色。仅叠一层极淡渐变保证白色文字可读。
+            // 因此改为让卡片底色透明、直接透出锁屏壁纸。仅叠一层极淡渐变保证白色文字可读。
             // bgVersion>0 表示用户开启了透明模式；activityBackgroundTint(.clear) 负责透出壁纸。
             ZStack(alignment: .leading) {
                 if context.state.bgVersion > 0 {
