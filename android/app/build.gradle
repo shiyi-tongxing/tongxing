@@ -92,8 +92,8 @@ android {
         applicationId 'com.yourname.couplelocation'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 89
-        versionName "1.0.89"
+        versionCode 90
+        versionName "1.0.90"
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
     }
