@@ -153,9 +153,25 @@ export async function ensureSignedIn(): Promise<string> {
   return signIn.session.user.id;
 }
 
+/**
+ * v84：当前用户身份——本地优先，杜绝"账号总掉"误判。
+ * 旧版直接用 getUser()（每次联网验证 token），弱网 / 后台冻结后 token 过期时返回 null，
+ * 首页、位置、悄悄话等据此判定"未登录"→ 表现为账号掉了。实际上 user_id 没变。
+ * 新策略：① 本地 getSession（不联网、稳定）→ ② 镜像/原生凭证恢复原账号 → ③ 万不得已联网确认。
+ */
 export async function getMyUserId(): Promise<string | null> {
-  const { data } = await supabase.auth.getUser();
-  return data.user?.id ?? null;
+  const { data: local } = await supabase.auth.getSession();
+  if (local.session?.user?.id) return local.session.user.id;
+  // 本地会话被清（重装 / 覆盖安装 / Keychain 轮换）→ 恢复原账号，绝不新建
+  const restored = await restoreExistingSession();
+  if (restored) return restored;
+  // 极少数场景（多端登录导致本地会话漂移）才联网确认
+  try {
+    const { data } = await supabase.auth.getUser();
+    return data.user?.id ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /** v53：读取当前会话的访问/刷新凭证，供原生常驻服务独立鉴权使用 */
@@ -186,6 +202,47 @@ export async function applyNativeTokens(accessToken: string, refreshToken: strin
     return false;
   }
   return true;
+}
+
+/**
+ * v84：会话健康恢复——切前台 / 关键读取前调用，根治"账号总掉"。
+ *
+ * 背景：iOS 侧载没有原生续期服务（readNativeTokens 仅安卓），全靠 Supabase JS 的
+ * autoRefreshToken 定时器。App 退到后台被冻结后定时器停摆、access_token 过期；
+ * 回前台若不主动续期，后续所有带 RLS 的读写都被服务端拒绝 → 界面表现为掉号。
+ *
+ * 策略（绝不新建 user，保住 user_id 就是保住配对关系）：
+ *   ① 本地有会话且 token 未临近过期 → 直接返回；
+ *   ② token 临近/已过期 → refreshSession 主动续期；
+ *   ③ 刷新失败（refresh_token 被轮换）→ 安卓注入原生续期凭证、否则用镜像凭证恢复；
+ *   ④ 本地无会话 → restoreExistingSession 恢复原账号。
+ */
+export async function ensureSessionHealthy(): Promise<string | null> {
+  const { data } = await supabase.auth.getSession();
+  const session = data.session;
+
+  if (!session?.user) {
+    return restoreExistingSession();
+  }
+
+  // access_token 是否临近过期（< 60 秒）或已过期。expires_at 为秒级时间戳。
+  const expiresAt = (session as unknown as { expires_at?: number }).expires_at;
+  const nearExpiry = !expiresAt || expiresAt * 1000 - Date.now() < 60_000;
+
+  if (nearExpiry) {
+    // 安卓：原生常驻服务是后台续期的权威方，先把它的最新凭证注入回来
+    const native = await readNativeTokens();
+    if (native?.accessToken && native?.refreshToken) {
+      await applyNativeTokens(native.accessToken, native.refreshToken);
+    }
+    const { error } = await supabase.auth.refreshSession();
+    if (error) {
+      // refresh_token 也可能被轮换失效 → 用镜像 / 原生凭证恢复原账号
+      const restored = await restoreExistingSession();
+      if (restored) return restored;
+    }
+  }
+  return session.user.id;
 }
 
 /** ---------- 用户资料 ---------- */
@@ -259,16 +316,13 @@ export interface PublishResult {
 export async function publishLocation(sample: LocationSample): Promise<PublishResult> {
   let userId: string | undefined;
   let idSource = '';
-  const { data: userData } = await supabase.auth.getUser();
-  if (userData.user?.id) {
-    userId = userData.user.id;
-    idSource = 'getUser';
-  } else {
-    const { data: sess } = await supabase.auth.getSession();
-    if (sess.session?.user?.id) {
-      userId = sess.session.user.id;
-      idSource = 'getSession';
-    }
+  // v84：身份判定统一走本地优先的 getMyUserId，避免 getUser 联网失败被误判掉号。
+  // 若本地会话已失效，getMyUserId 内部会用镜像/原生凭证恢复原账号，仍拿不到才认未登录。
+  const healthyId = await ensureSessionHealthy();
+  const myId = healthyId ?? (await getMyUserId());
+  if (myId) {
+    userId = myId;
+    idSource = healthyId ? 'healthy' : 'restored';
   }
   if (!userId) return { ok: false, error: '未登录，无法获取账号' };
 
@@ -298,12 +352,11 @@ export async function publishLocation(sample: LocationSample): Promise<PublishRe
   const attempt = async () => supabase.from('locations').insert(payload);
   let { error } = await attempt();
   if (error) {
-    // token 过期 / session 失效时刷新一次再重试（覆盖侧载重装后的会话漂移）。
-    const { error: refreshErr } = await supabase.auth.refreshSession();
-    if (!refreshErr) {
-      const retry = await attempt();
-      error = retry.error;
-    }
+    // v84：写入失败（多为 token 过期/被轮换）→ 会话健康恢复后再重试，
+    // 恢复过程会刷新 token 或用镜像凭证找回原账号，避免误判掉号。
+    await ensureSessionHealthy();
+    const retry = await attempt();
+    error = retry.error;
   }
   if (error) {
     console.warn('[同行] 位置上报失败:', error.message);
