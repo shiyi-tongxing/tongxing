@@ -571,14 +571,19 @@ async function sampleFromCoords(c: NativeCoords): Promise<LocationSample> {
 /** ---------- 定位后的统一处理（前台/后台共用） ---------- */
 
 let handling = false;
-/** 前台追踪与后台前台服务可能同时来坐标，按采集时间去重，避免重复写库 */
-let lastHandledRecordedAt = 0;
+/**
+ * 前台追踪与后台前台服务可能同时来坐标，按「到达时刻」去重，避免重复写库。
+ * v92：不再用 sample.recordedAt（坐标采集时间）去重——静止时安卓常连续返回同一个
+ * 缓存坐标（时间戳完全相同），用它会把后续所有上报都当成「同一批」直接 return，
+ * 导致静止时根本不上报、对方端判定「位置已过期」。改用真实到达时刻 Date.now()，
+ * 只拦截极短时间（2 秒内）真正重复触发的一批；正常采集间隔 15s/60s 远大于此。
+ */
+let lastHandledArrivedAt = 0;
 
 export async function handleLocationUpdate(sample: LocationSample): Promise<void> {
-  // 去重：同一批定位（时间戳相同/极近）只处理一次，防止双份定位重复上报
-  const ts = sample.recordedAt;
-  if (Number.isFinite(ts) && ts > 0 && Math.abs(ts - lastHandledRecordedAt) < 1500) return;
-  if (Number.isFinite(ts) && ts > 0) lastHandledRecordedAt = ts;
+  const arrived = Date.now();
+  if (arrived - lastHandledArrivedAt < 2000) return;
+  lastHandledArrivedAt = arrived;
 
   // v80：每次采集都更新算距离缓存（即使双阈值跳过写库）。采集层照常跑，
   // 这个坐标始终新鲜，算距离时就不必再临时开 GPS。
