@@ -15,7 +15,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.yourname.couplelocation",
-      "buildNumber": "87",
+      "buildNumber": "88",
       "deploymentTarget": "16.1",
       "infoPlist": {
         "UIBackgroundModes": [
@@ -25,7 +25,7 @@
         ],
         "NSLocationAlwaysAndWhenInUseUsageDescription": "同行需要在后台持续获取您的位置，以便让伴侣实时看到您的位置与停留地点。",
         "NSLocationWhenInUseUsageDescription": "同行需要您的位置来实现实时位置共享与停留时间统计。",
-        "NSPhotoLibraryUsageDescription": "同行需要访问您的相册，让您挑选一张照片作为锁屏位置卡片的背景。",
+        "NSPhotoLibraryUsageDescription": "同行需要访问您的相册，让您挑选见面记录里的照片，或设置锁屏位置卡片的背景。",
         "NSSupportsLiveActivities": true,
         "NSAppTransportSecurity": {
           "NSAllowsArbitraryLoads": false,
@@ -60,7 +60,7 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "允许「同行」访问您的相册，挑选一张照片作为锁屏位置卡片的背景。"
+          "photosPermission": "允许「同行」访问您的相册，挑选见面记录的照片，或设置锁屏位置卡片的背景。"
         }
       ],
       [
