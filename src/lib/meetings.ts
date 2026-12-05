@@ -5,7 +5,8 @@
  * - 一对情侣共享一行 JSON（couple_meetings），任一方写入另一方实时可见。
  * - 自动识别：当「我」与「TA」的距离进入 NEAR 米内，且距上次见面结束超过冷却时间，
  *   就自动新增一次见面（记录开始时间、地点）。两人持续待在一起不会重复计数；
- *   只有分开超过 FAR 米后再次靠近，才算下一次。
+ *   只有分开超过 FAR 米后再次靠近，才算下一次 —— 但每个自然日最多只记一条，
+ *   同一天多次分开重逢不会重复计数（手动补记同样受限）。
  * - 状态机用 AsyncStorage 本地持久化，避免 App 重启后重复计数。
  * - 所有外部数据统一 sanitize，杜绝脏数据导致渲染崩溃。
  */
@@ -61,6 +62,23 @@ function uid(): string {
 
 function emptyData(): MeetingsData {
   return { meetings: [] };
+}
+
+/**
+ * 判断两个时间戳是否属于同一个「本地自然日」。
+ * 用设备本地时区的年月日，与界面展示的日期口径一致。
+ */
+function isSameLocalDay(a: number, b: number): boolean {
+  const da = new Date(a);
+  const db = new Date(b);
+  return da.getFullYear() === db.getFullYear()
+    && da.getMonth() === db.getMonth()
+    && da.getDate() === db.getDate();
+}
+
+/** 某一天（默认今天）是否已经有见面记录 —— 每日只记一次的核心判定 */
+export function hasMeetingOnDay(data: MeetingsData, at: number = Date.now()): boolean {
+  return data.meetings.some((m) => isSameLocalDay(m.startedAt, at));
 }
 
 function sanitizePhoto(x: unknown): MeetingPhoto | null {
@@ -219,6 +237,12 @@ export async function evaluateMeeting(input: DetectionInput): Promise<{ created:
       await saveState({ together: true, lastStartedAt: state.lastStartedAt });
       return { created: false, data };
     }
+    // 每日只记一次：今天已有见面记录（不论是否手动补记、不论是否已结束）→ 不再新增。
+    // 注意这里用「见面开始时间」归到自然日，跨 midnight 的见面算在开始那天，符合直觉。
+    if (hasMeetingOnDay(data, now)) {
+      await saveState({ together: true, lastStartedAt: state.lastStartedAt });
+      return { created: false, data };
+    }
     // 新增一次见面
     const meeting: Meeting = {
       id: uid(),
@@ -254,9 +278,10 @@ export async function evaluateMeeting(input: DetectionInput): Promise<{ created:
 
 // ---------- 手动编辑 ----------
 
-/** 手动补记一次见面（用于自动识别漏判时） */
+/** 手动补记一次见面（用于自动识别漏判时）。每日只记一次：今天已有记录则原样返回。 */
 export async function addMeetingManual(lat: number | null, lng: number | null, placeName: string | null): Promise<MeetingsData> {
   const data = await loadMeetings();
+  if (hasMeetingOnDay(data)) return data;
   const meeting: Meeting = {
     id: uid(),
     startedAt: Date.now(),
