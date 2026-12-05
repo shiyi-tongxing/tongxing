@@ -12,7 +12,7 @@ import {
   loadMeetings, syncMeetingsFromCloud, subscribeMeetings,
   setMyNote, getMyId, getPartnerUserId, addMeetingManual,
   addMeetingPhoto, removeMeetingPhoto, removeMeeting, resolvePhotoUrls,
-  formatMeetingDate, formatMeetingDuration,
+  formatMeetingDate, formatMeetingDuration, hasMeetingOnDay,
   type MeetingsData, type Meeting, type MeetingPhoto,
 } from '@/lib/meetings';
 import { getPartnerMeta } from '@/lib/session';
@@ -72,9 +72,14 @@ export default function MeetingsScreen() {
   };
 
   const handleAddManual = () => {
+    // 每日只记一次：今天已有记录则不再补记，避免同一天出现多条
+    if (hasMeetingOnDay(data)) {
+      Alert.alert('今天已经记过啦', '每天只记录一次见面哦，明天的见面会自动记～');
+      return;
+    }
     Alert.alert(
       '补记一次见面',
-      '自动识别没记录到时，可以手动补一次（记录为现在，地点取当前位置）。',
+      '自动识别没记录到时，可以手动补一次（记录为现在，地点取当前位置）。每天只记一次。',
       [
         { text: '取消' },
         { text: '补记', onPress: async () => {
@@ -259,7 +264,7 @@ export default function MeetingsScreen() {
         <Text style={styles.countEmoji}>💞</Text>
         <Text style={styles.countNumber}>{data.meetings.length}</Text>
         <Text style={styles.countLabel}>次见面 · 每一次都值得纪念</Text>
-        <Text style={styles.countSub}>两人靠近到 100 米内会自动记一次，分开后再见算新的一次</Text>
+        <Text style={styles.countSub}>两人靠近到 100 米内自动记录，每天只记一次</Text>
       </View>
 
       <FlatList
