@@ -1,19 +1,19 @@
 {
   "android": {
     "platform": "android",
-    "version_code": 84,
-    "version_label": "v84",
+    "version_code": 85,
+    "version_label": "v85",
     "min_supported_code": 1,
-    "changelog": "修复偶发地图白屏；修复账号偶尔掉线/显示未登录（会话自动续期，配对关系不变）。其余功能不变。",
+    "changelog": "修复卸载重装/换机后激活码报「已绑定两台设备」无法重新激活的问题（设备识别+僵尸名额回收，需同时执行新版 SQL）。其余功能不变。",
     "download_url": "https://pan.baidu.com/s/1pbj6b5ox8ym_5LShu1RCeQ",
     "extract_code": "5201"
   },
   "ios": {
     "platform": "ios",
-    "version_code": 84,
-    "version_label": "v84",
+    "version_code": 85,
+    "version_label": "v85",
     "min_supported_code": 1,
-    "changelog": "修复偶发地图白屏；修复账号偶尔掉线/显示未登录（会话自动续期，配对关系不变）。其余功能不变。",
+    "changelog": "修复卸载重装/换机后激活码报「已绑定两台设备」无法重新激活的问题（设备识别+僵尸名额回收，需同时执行新版 SQL）。其余功能不变。",
     "download_url": "https://pan.baidu.com/s/1pbj6b5ox8ym_5LShu1RCeQ",
     "extract_code": "5201"
   }
