@@ -16,6 +16,7 @@ import {
   getRecentStays,
   subscribePartner,
   subscribeMyProfile,
+  ensureSessionHealthy,
 } from '@/lib/supabase';
 import {
   isBackgroundPermissionGranted,
@@ -285,8 +286,12 @@ export function PartnerProvider({ children }: { children: React.ReactNode }) {
     };
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
-        void refresh();
-        void reloadProfile();
+        // v84：先恢复/续期会话（token 后台过期会导致读写全被拒、表现为掉号），
+        // 再刷新数据；iOS 侧载没有原生续期，这一步尤其关键。
+        void ensureSessionHealthy().finally(() => {
+          void refresh();
+          void reloadProfile();
+        });
         // 切回前台时顺带确认后台任务还在，被系统清掉就立即拉起
         void ensureBackground();
       } else if (state === 'background' || state === 'inactive') {
