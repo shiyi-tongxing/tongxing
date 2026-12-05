@@ -5,7 +5,7 @@
     "version_label": "v86",
     "min_supported_code": 1,
     "changelog": "修复偶发地图白屏（地图容器首次布局高度为 0 导致瓦片不加载，已加入尺寸重算机制）；优化邮箱已注册时的中文提示与一键跳转登录。其余功能不变。",
-    "download_url": "https://pan.baidu.com/s/1jXI9UBhlykVy4T7J221_kg",
+    "download_url": "https://pan.baidu.com/s/1Wkjjg8hW6DXBEfcGC6Lewg",
     "extract_code": "5201"
   },
   "ios": {
@@ -14,7 +14,7 @@
     "version_label": "v86",
     "min_supported_code": 1,
     "changelog": "修复偶发地图白屏（地图容器首次布局高度为 0 导致瓦片不加载，已加入尺寸重算机制）；优化邮箱已注册时的中文提示与一键跳转登录。其余功能不变。",
-    "download_url": "https://pan.baidu.com/s/1jXI9UBhlykVy4T7J221_kg",
+    "download_url": "https://pan.baidu.com/s/1Wkjjg8hW6DXBEfcGC6Lewg",
     "extract_code": "5201"
   }
 }
