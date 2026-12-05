@@ -8,31 +8,41 @@
  * 关键点：必须用「全局版 vision_bundle.js」（普通 script 标签），
  * 不能用 ES module 版（file:// 下 import 会被 CORS 拦截，实测失败）。
  */
-import * as FileSystem from 'expo-file-system/legacy';
-import { Asset } from 'expo-asset';
-import visionBundle from './visionBundleGlobal';
-
-const DOC = FileSystem.documentDirectory || '';
-const DIR = `${DOC}beauty`;
-
-// 这些 require 让 Metro 把文件作为静态资源打包进 APP。
-// wasm 的 JS glue 文件用 .wasmjs 扩展名存放，避免 Metro 当成源码模块去解析
-// （里面引用了 fs / require，在 RN 打包阶段会报 "Unable to resolve module fs"）；
-// 复制到文档目录时再改回 .js，保证 MediaPipe FilesetResolver 能按约定文件名加载。
-const ASSETS: Array<{ name: string; mod: number }> = [
-  { name: 'face_landmarker.task', mod: require('../../assets/beauty/face_landmarker.task') },
-  { name: 'wasm/vision_wasm_internal.js', mod: require('../../assets/beauty/wasm/glue_vision_wasm_internal.wasmjs') },
-  { name: 'wasm/vision_wasm_internal.wasm', mod: require('../../assets/beauty/wasm/vision_wasm_internal.wasm') },
-  { name: 'wasm/vision_wasm_nosimd_internal.js', mod: require('../../assets/beauty/wasm/glue_vision_wasm_nosimd_internal.wasmjs') },
-  { name: 'wasm/vision_wasm_nosimd_internal.wasm', mod: require('../../assets/beauty/wasm/vision_wasm_nosimd_internal.wasm') },
-];
-
+/**
+ * v89 启动崩溃修复：不要把 expo-file-system / expo-asset / 巨型 bundle 的
+ * 访问与 require 放在模块顶层。Expo Router 预加载所有页面模块，一旦在顶层
+ * 触碰原生模块属性或 138KB 字符串，低端机/冷启动就会在 JS 加载阶段崩溃。
+ * 全部改成「首次真正使用美颜时」才惰性加载。
+ */
 let preparePromise: Promise<string> | null = null;
+
+// 惰性加载：仅在 prepareBeautyEngine 第一次被调用时才 require，避免启动期副作用。
+function loadDeps() {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const FileSystem = require('expo-file-system/legacy') as typeof import('expo-file-system/legacy');
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { Asset } = require('expo-asset') as typeof import('expo-asset');
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const visionBundle = require('./visionBundleGlobal').default as string;
+  // wasm 的 JS glue 用 .wasmjs 扩展名存放，避免 Metro 当成源码解析；
+  // 复制到文档目录时改回 .js，保证 MediaPipe FilesetResolver 按约定名加载。
+  const ASSETS: Array<{ name: string; mod: number }> = [
+    { name: 'face_landmarker.task', mod: require('../../assets/beauty/face_landmarker.task') },
+    { name: 'wasm/vision_wasm_internal.js', mod: require('../../assets/beauty/wasm/glue_vision_wasm_internal.wasmjs') },
+    { name: 'wasm/vision_wasm_internal.wasm', mod: require('../../assets/beauty/wasm/vision_wasm_internal.wasm') },
+    { name: 'wasm/vision_wasm_nosimd_internal.js', mod: require('../../assets/beauty/wasm/glue_vision_wasm_nosimd_internal.wasmjs') },
+    { name: 'wasm/vision_wasm_nosimd_internal.wasm', mod: require('../../assets/beauty/wasm/vision_wasm_nosimd_internal.wasm') },
+  ];
+  return { FileSystem, Asset, visionBundle, ASSETS };
+}
 
 /** 把资源解压到文档目录，返回本地 beauty.html 的 file:// uri。可重复调用（幂等）。 */
 export function prepareBeautyEngine(): Promise<string> {
   if (preparePromise) return preparePromise;
   preparePromise = (async () => {
+    const { FileSystem, Asset, visionBundle, ASSETS } = loadDeps();
+    const DOC = FileSystem.documentDirectory || '';
+    const DIR = `${DOC}beauty`;
     await FileSystem.makeDirectoryAsync(`${DIR}/wasm`, { intermediates: true });
 
     const marker = `${DIR}/.ready-v2`;
@@ -65,6 +75,9 @@ export function prepareBeautyEngine(): Promise<string> {
 
 /** 清除已解压资源（调试用） */
 export async function clearBeautyEngine(): Promise<void> {
+  const FileSystem = require('expo-file-system/legacy') as typeof import('expo-file-system/legacy');
+  const DOC = FileSystem.documentDirectory || '';
+  const DIR = `${DOC}beauty`;
   const info = await FileSystem.getInfoAsync(DIR);
   if (info.exists) await FileSystem.deleteAsync(DIR, { idempotent: true });
   preparePromise = null;
