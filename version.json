@@ -1,19 +1,19 @@
 {
   "android": {
     "platform": "android",
-    "version_code": 83,
-    "version_label": "v83",
+    "version_code": 84,
+    "version_label": "v84",
     "min_supported_code": 1,
-    "changelog": "修复激活页一直显示「正在验证授权」无法进入的问题；增加网络超时兜底与离线提示。其余功能不变。",
+    "changelog": "修复偶发地图白屏；修复账号偶尔掉线/显示未登录（会话自动续期，配对关系不变）。其余功能不变。",
     "download_url": "https://pan.baidu.com/s/1pbj6b5ox8ym_5LShu1RCeQ",
     "extract_code": "5201"
   },
   "ios": {
     "platform": "ios",
-    "version_code": 83,
-    "version_label": "v83",
+    "version_code": 84,
+    "version_label": "v84",
     "min_supported_code": 1,
-    "changelog": "修复激活页一直显示「正在验证授权」无法进入的问题；增加网络超时兜底与离线提示。其余功能不变。",
+    "changelog": "修复偶发地图白屏；修复账号偶尔掉线/显示未登录（会话自动续期，配对关系不变）。其余功能不变。",
     "download_url": "https://pan.baidu.com/s/1pbj6b5ox8ym_5LShu1RCeQ",
     "extract_code": "5201"
   }
