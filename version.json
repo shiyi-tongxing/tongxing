@@ -1,19 +1,19 @@
 {
   "android": {
     "platform": "android",
-    "version_code": 89,
-    "version_label": "v89",
+    "version_code": 90,
+    "version_label": "v90",
     "min_supported_code": 1,
-    "changelog": "修复 v88 部分机型启动闪退/白屏问题（美颜引擎改为按需加载，不再在启动时初始化）。见面记录拍照美颜、相册上传、桌面/锁屏小组件50米内显示「就在你身边」等功能全部保留。",
+    "changelog": "修复 v88/v89 部分机型启动闪退、白屏问题：移除有兼容性问题的人脸美颜引擎，回到稳定版本。桌面/锁屏小组件距离 50 米内显示「就在你身边」保留。见面记录每天只记一次保留。",
     "download_url": "https://pan.baidu.com/s/1PTCekv2_gQ3glXJVkDfOEg",
     "extract_code": "5201"
   },
   "ios": {
     "platform": "ios",
-    "version_code": 89,
-    "version_label": "v89",
+    "version_code": 90,
+    "version_label": "v90",
     "min_supported_code": 1,
-    "changelog": "修复 v88 部分机型启动闪退/白屏问题（美颜引擎改为按需加载，不再在启动时初始化）。见面记录拍照美颜、相册上传、桌面/锁屏小组件50米内显示「就在你身边」等功能全部保留。",
+    "changelog": "修复 v88/v89 部分机型启动闪退、白屏问题：移除有兼容性问题的人脸美颜引擎，回到稳定版本。桌面/锁屏小组件距离 50 米内显示「就在你身边」保留。见面记录每天只记一次保留。",
     "download_url": "https://pan.baidu.com/s/1PTCekv2_gQ3glXJVkDfOEg",
     "extract_code": "5201"
   }
