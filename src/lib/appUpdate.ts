@@ -1,4 +1,3 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform, Linking, NativeModules, NativeEventEmitter } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { supabase } from './supabase';
@@ -11,9 +10,11 @@ import { APP_VERSION_CODE } from './appVersion';
  * 降级策略：读不到 / 表没建 / 断网 → 静默不提示，绝不报错打扰。
  */
 
-const KEY_IGNORED = 'tongxing.update.ignored.v1';
-const KEY_LAST_SHOWN = 'tongxing.update.lastShown.v1';
-const CHECK_INTERVAL = 12 * 60 * 60 * 1000; // 12 小时内不重复弹同一版本
+// v101：更新提示改为「每次都提示 + 本次不更新」。
+// 去掉旧的 12 小时节流(KEY_LAST_SHOWN)与永久忽略(KEY_IGNORED)——它们会导致
+// 用户以为没更新。改为会话级跳过：点「本次不更新」只在本进程内记住，
+// APP 重启后内存重置 → 下次启动仍会提示，直到真正更新为止。
+let sessionSkippedVersion = 0;
 // v80：去掉 @main——jsDelivr 对 @分支 引用的缓存 purge 无效，会长期卡在旧版本；
 // 不带 @main 的默认分支路径 purge 正常、可随时清缓存强制刷新。
 const VERSION_JSON_URL = 'https://cdn.jsdelivr.net/gh/shiyi-tongxing/tongxing/version.json';
@@ -76,7 +77,7 @@ function toInfo(v: RemoteVersion): UpdateInfo | null {
   };
 }
 
-/** 检查是否有新版本。返回 null 表示不提示（离线 / 已是最新 / 已忽略 / 12h 内弹过）。 */
+/** 检查是否有新版本。返回 null 表示不提示（离线 / 已是最新 / 本次已跳过）。 */
 export async function checkForUpdate(): Promise<UpdateInfo | null> {
   // 当前仍在侧载分发阶段（用户决定暂不上架 TestFlight），iOS 与 Android 一样走网盘更新提示，
   // 保证侧载用户能收到新版本通知。将来上架 TestFlight 时，取消下面这行的注释即可：
@@ -88,21 +89,15 @@ export async function checkForUpdate(): Promise<UpdateInfo | null> {
     if (remote) info = toInfo(remote);
   } catch {}
   if (!info) return null;
-  // 强制升级不受节流 / 忽略影响
-  if (info.force) return info;
-  try {
-    const ignored = Number((await AsyncStorage.getItem(KEY_IGNORED)) ?? 0);
-    if (ignored >= info.versionCode) return null;
-    const lastShown = Number((await AsyncStorage.getItem(KEY_LAST_SHOWN)) ?? 0);
-    if (Date.now() - lastShown < CHECK_INTERVAL) return null;
-    await AsyncStorage.setItem(KEY_LAST_SHOWN, String(Date.now()));
-  } catch {}
+  // v101：只要本次会话没跳过，就每次都提示（不再有 12 小时节流 / 永久忽略）。
+  // 用户点「本次不更新」只记在内存里，APP 重启后自然重新提示。
+  if (sessionSkippedVersion >= info.versionCode) return null;
   return info;
 }
 
-/** 用户点「以后再说」：记住该版本，之后不再弹（新版本出现仍会弹）。 */
-export async function ignoreUpdate(versionCode: number): Promise<void> {
-  try { await AsyncStorage.setItem(KEY_IGNORED, String(versionCode)); } catch {}
+/** 用户点「本次不更新」：仅本次 APP 运行期间不再提示，重启后仍会提示。 */
+export function ignoreUpdate(versionCode: number): void {
+  sessionSkippedVersion = versionCode;
 }
 
 /**

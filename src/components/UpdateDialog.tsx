@@ -63,13 +63,14 @@ export default function UpdateDialog({ info, onClose }: Props) {
       setHint(url);
     }
   };
-  const later = async () => {
-    await ignoreUpdate(info.versionCode);
+  const later = () => {
+    // v101：本次不更新——仅本次 APP 运行期间跳过，重启后仍会提示
+    ignoreUpdate(info.versionCode);
     onClose();
   };
 
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={() => { if (!info.force) void later(); }}>
+    <Modal visible transparent animationType="fade" onRequestClose={later}>
       <View style={styles.mask}>
         <View style={styles.card}>
           <View style={styles.iconWrap}>
@@ -111,11 +112,9 @@ export default function UpdateDialog({ info, onClose }: Props) {
             <Ionicons name="link-outline" size={15} color="#FF5C8A" />
             <Text style={styles.copyLinkText}>复制下载链接</Text>
           </TouchableOpacity>
-          {!info.force && (
-            <TouchableOpacity style={styles.secondary} onPress={later}>
-              <Text style={styles.secondaryText}>以后再说</Text>
-            </TouchableOpacity>
-          )}
+          <TouchableOpacity style={styles.secondary} onPress={later}>
+            <Text style={styles.secondaryText}>本次不更新</Text>
+          </TouchableOpacity>
           <Text style={styles.tip}>
             {canInstall
               ? '点「一键更新」会自动下载并安装，无需网盘；若系统询问是否允许安装，请选择允许。数据不会丢。'
