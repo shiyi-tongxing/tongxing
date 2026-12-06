@@ -4,7 +4,11 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
-import { ignoreUpdate, openUpdateDownload, buildDownloadUrl, type UpdateInfo } from '@/lib/appUpdate';
+import {
+  ignoreUpdate, openUpdateDownload, buildDownloadUrl,
+  canInstallInApp, downloadAndInstallApk, onDownloadProgress,
+  type UpdateInfo,
+} from '@/lib/appUpdate';
 
 interface Props {
   info: UpdateInfo;
@@ -14,6 +18,32 @@ interface Props {
 /** APP 内更新提示弹窗：不用系统通知，符合用户「删除全部通知」的要求。 */
 export default function UpdateDialog({ info, onClose }: Props) {
   const [hint, setHint] = React.useState('');
+  const [installing, setInstalling] = React.useState(false);
+  const [progress, setProgress] = React.useState(0);
+  const canInstall = canInstallInApp();
+
+  React.useEffect(() => {
+    if (!canInstall) return;
+    const off = onDownloadProgress((p) => setProgress(p.progress));
+    return () => { try { off?.(); } catch {} };
+  }, [canInstall]);
+
+  // 安卓：应用内一键下载安装
+  const oneTapUpdate = async () => {
+    if (installing) return;
+    setInstalling(true);
+    setProgress(0);
+    setHint('正在下载安装包，请保持网络畅通…');
+    try {
+      await downloadAndInstallApk(info);
+      setHint('下载完成，请在弹出的界面点击安装（数据不会丢）');
+    } catch (e: any) {
+      setHint(`一键更新失败：${e?.message || '请改用浏览器下载'}；链接和提取码已复制`);
+      try { await Clipboard.setStringAsync(`${buildDownloadUrl(info)}\n提取码：${info.extractCode}`); } catch {}
+    } finally {
+      setInstalling(false);
+    }
+  };
 
   const goUpdate = async () => {
     const opened = await openUpdateDownload(info);
@@ -65,7 +95,7 @@ export default function UpdateDialog({ info, onClose }: Props) {
           </ScrollView>
 
           <View style={styles.codeRow}>
-            <Text style={styles.codeLabel}>网盘提取码</Text>
+            <Text style={styles.codeLabel}>备用提取码</Text>
             <TouchableOpacity onPress={copyCode} style={styles.codeBtn}>
               <Text style={styles.codeValue}>{info.extractCode}</Text>
               <Ionicons name="copy-outline" size={14} color="#FF5C8A" />
@@ -73,9 +103,26 @@ export default function UpdateDialog({ info, onClose }: Props) {
           </View>
           {hint ? <Text style={styles.hint}>{hint}</Text> : null}
 
-          <TouchableOpacity style={styles.primary} onPress={goUpdate}>
-            <Text style={styles.primaryText}>去更新</Text>
-          </TouchableOpacity>
+          {canInstall ? (
+            <TouchableOpacity
+              style={[styles.primary, installing && styles.primaryDisabled]}
+              onPress={oneTapUpdate}
+              disabled={installing}
+            >
+              <Text style={styles.primaryText}>
+                {installing ? `下载中 ${Math.round(progress * 100)}%` : '一键更新'}
+              </Text>
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity style={styles.primary} onPress={goUpdate}>
+              <Text style={styles.primaryText}>去更新</Text>
+            </TouchableOpacity>
+          )}
+          {installing && (
+            <View style={styles.progressTrack}>
+              <View style={[styles.progressFill, { width: `${Math.round(progress * 100)}%` }]} />
+            </View>
+          )}
           <TouchableOpacity style={styles.copyLink} onPress={copyLink}>
             <Ionicons name="link-outline" size={15} color="#FF5C8A" />
             <Text style={styles.copyLinkText}>复制下载链接</Text>
@@ -86,9 +133,11 @@ export default function UpdateDialog({ info, onClose }: Props) {
             </TouchableOpacity>
           )}
           <Text style={styles.tip}>
-            {Platform.OS === 'ios'
-              ? '如未自动跳转，请点「复制下载链接」后到浏览器打开；下载后用 Sideloadly / AltStore 重新签名安装，数据不会丢。'
-              : '如未自动跳转，请点「复制下载链接」后到浏览器打开；下载后直接安装覆盖即可，数据不会丢。'}
+            {canInstall
+              ? '点「一键更新」会自动下载并安装，无需网盘；若系统询问是否允许安装，请选择允许。数据不会丢。'
+              : Platform.OS === 'ios'
+                ? '点「去更新」在浏览器下载安装包，下载后用全能签重新签名安装，数据不会丢（无需网盘）。'
+                : '点「去更新」在浏览器下载并安装，无需网盘，数据不会丢。'}
           </Text>
         </View>
       </View>
@@ -111,7 +160,10 @@ const styles = StyleSheet.create({
   codeValue: { fontSize: 15, fontWeight: '700', color: '#FF5C8A', letterSpacing: 2 },
   hint: { alignSelf: 'flex-start', fontSize: 12, color: '#2E9B6B', marginTop: 4, marginBottom: 6 },
   primary: { width: '100%', backgroundColor: '#FF5C8A', borderRadius: 12, paddingVertical: 13, alignItems: 'center', marginTop: 12 },
+  primaryDisabled: { backgroundColor: '#F5A9BF' },
   primaryText: { color: '#fff', fontSize: 15, fontWeight: '700' },
+  progressTrack: { width: '100%', height: 5, backgroundColor: '#FCE4EB', borderRadius: 3, marginTop: 8, overflow: 'hidden' },
+  progressFill: { height: 5, backgroundColor: '#FF5C8A', borderRadius: 3 },
   copyLink: { width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 11, marginTop: 6, borderRadius: 12, borderWidth: 1, borderColor: '#FFC9D8' },
   copyLinkText: { color: '#FF5C8A', fontSize: 14, fontWeight: '600' },
   secondary: { width: '100%', paddingVertical: 12, alignItems: 'center', marginTop: 4 },

@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Platform, Linking } from 'react-native';
+import { Platform, Linking, NativeModules, NativeEventEmitter } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { supabase } from './supabase';
 import { APP_VERSION_CODE } from './appVersion';
@@ -137,4 +137,51 @@ export async function openUpdateDownload(info: UpdateInfo): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** 安卓原生更新模块 */
+function getApkUpdater(): any | null {
+  if (Platform.OS !== 'android') return null;
+  return (NativeModules as any)?.ApkUpdater ?? null;
+}
+
+/** 是否支持应用内一键更新（安卓且原生模块已编入） */
+export function canInstallInApp(): boolean {
+  return getApkUpdater() != null;
+}
+
+export interface DownloadProgress {
+  progress: number;
+  downloaded: number;
+  total: number;
+}
+
+/** 监听下载进度，返回取消监听函数 */
+export function onDownloadProgress(cb: (p: DownloadProgress) => void): () => void {
+  const mod = getApkUpdater();
+  if (!mod) return () => {};
+  try {
+    const emitter = new NativeEventEmitter(mod);
+    const sub = emitter.addListener('onDownloadProgress', (e: DownloadProgress) => {
+      if (e && typeof e.progress === 'number') cb(e);
+    });
+    return () => { try { sub.remove(); } catch {} };
+  } catch {
+    return () => {};
+  }
+}
+
+/**
+ * 安卓应用内一键更新：下载 APK 完成后直接拉起系统安装器。
+ * 成功 resolve(true)（会打开安装界面）；失败抛错由调用方提示。
+ */
+export async function downloadAndInstallApk(info: UpdateInfo): Promise<boolean> {
+  const mod = getApkUpdater();
+  if (!mod) throw new Error('当前版本不支持应用内更新，请改用浏览器下载');
+  const url = typeof info.downloadUrl === 'string' ? info.downloadUrl : '';
+  if (!url) throw new Error('下载地址无效');
+  const fileName = `tongxing-v${info.versionCode}.apk`;
+  // downloadAndInstall 一步到位：下载 + 拉起安装器
+  const result = await mod.downloadAndInstall(url, fileName);
+  return !!result;
 }

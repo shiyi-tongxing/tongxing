@@ -1,20 +1,20 @@
 {
   "android": {
     "platform": "android",
-    "version_code": 93,
-    "version_label": "v93",
+    "version_code": 94,
+    "version_label": "v94",
     "min_supported_code": 1,
-    "changelog": "v93 省电优化：灵动岛内容无变化不再重绘（iOS 待机发热主因）、截屏请求监听改为进入截屏页才连接、减少后台常驻耗电。位置实时性、v92 位置过期修复、v91 相册上传等功能全部保留。",
-    "download_url": "https://pan.baidu.com/s/1YKbX698MKFEIAYMA0D9DJA",
+    "changelog": "v94 更新：安装包改到 GitHub 直链，安卓支持应用内「一键更新」（无需装网盘）；iOS 浏览器直接下载、全能签重装。保留 v93 省电优化与全部功能。",
+    "download_url": "https://github.com/shiyi-tongxing/tongxing/releases/download/v94/tongxing-v94.apk",
     "extract_code": "5201"
   },
   "ios": {
     "platform": "ios",
-    "version_code": 93,
-    "version_label": "v93",
+    "version_code": 94,
+    "version_label": "v94",
     "min_supported_code": 1,
-    "changelog": "v93 省电优化：灵动岛内容无变化不再重绘（iOS 待机发热主因）、截屏请求监听改为进入截屏页才连接、减少后台常驻耗电。位置实时性、v92 位置过期修复、v91 相册上传等功能全部保留。",
-    "download_url": "https://pan.baidu.com/s/1YKbX698MKFEIAYMA0D9DJA",
+    "changelog": "v94 更新：安装包改到 GitHub 直链，安卓支持应用内「一键更新」（无需装网盘）；iOS 浏览器直接下载、全能签重装。保留 v93 省电优化与全部功能。",
+    "download_url": "https://github.com/shiyi-tongxing/tongxing/releases/download/v94/tongxing-v94.ipa",
     "extract_code": "5201"
   }
 }

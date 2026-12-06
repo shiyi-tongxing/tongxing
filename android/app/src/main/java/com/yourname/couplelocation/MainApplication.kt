@@ -29,6 +29,7 @@ class MainApplication : Application(), ReactApplication {
               add(com.yourname.couplelocation.NativeLocationPackage())
               add(com.yourname.couplelocation.KeepAlivePackage())
               add(com.yourname.couplelocation.ScreenCapturePackage())
+              add(com.yourname.couplelocation.ApkUpdaterPackage())
             }
 
           override fun getJSMainModuleName(): String = ".expo/.virtual-metro-entry"
