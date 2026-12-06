@@ -23,8 +23,9 @@ jobs:
 
       - name: Install JS deps
         run: |
-          rm -f package-lock.json
-          npm install --legacy-peer-deps --registry=https://registry.npmjs.org/
+          # 用 lock 文件精确安装，避免 npm 重新解析时拉到尚不存在的新版本（如 @radix-ui/react-primitive@2.2.2）。
+          # lock 里锁定的是可用的 2.2.0，npm ci 严格按 lock 装，保证构建可复现。
+          npm ci --legacy-peer-deps --registry=https://registry.npmjs.org/
 
       - name: Generate iOS native project
         run: npx expo prebuild -p ios --no-install
