@@ -1,20 +1,20 @@
 {
   "android": {
     "platform": "android",
-    "version_code": 98,
-    "version_label": "v98",
-    "min_supported_code": 98,
-    "changelog": "v98：根治 iOS 地图白屏——瓦片检测改为真实可见像素、连续两次确认才显示，地图消失自动重绘或重建；含 v97 账号防掉修复。",
-    "download_url": "https://gh-proxy.com/https://github.com/shiyi-tongxing/tongxing/releases/download/v98/tongxing-v98.apk",
+    "version_code": 99,
+    "version_label": "v99",
+    "min_supported_code": 99,
+    "changelog": "v99：双端下载提速——iOS 用 Supabase CDN 直链（快25倍），安卓一键更新走 gzip 高速源（约30MB，自动解压安装）。含 v98 地图白屏修复、v97 账号防掉。",
+    "download_url": "https://gh-proxy.com/https://github.com/shiyi-tongxing/tongxing/releases/download/v99/tongxing-v99.apk",
     "extract_code": "5201"
   },
   "ios": {
     "platform": "ios",
-    "version_code": 98,
-    "version_label": "v98",
-    "min_supported_code": 98,
-    "changelog": "v98：根治 iOS 地图白屏——瓦片检测改为真实可见像素、连续两次确认才显示，地图消失自动重绘或重建；含 v97 账号防掉修复。",
-    "download_url": "https://vrxpmzashzvuzhbizqph.supabase.co/storage/v1/object/public/releases/tongxing-v98.ipa",
+    "version_code": 99,
+    "version_label": "v99",
+    "min_supported_code": 99,
+    "changelog": "v99：双端下载提速——iOS 用 Supabase CDN 直链（快25倍），安卓一键更新走 gzip 高速源（约30MB，自动解压安装）。含 v98 地图白屏修复、v97 账号防掉。",
+    "download_url": "https://vrxpmzashzvuzhbizqph.supabase.co/storage/v1/object/public/releases/tongxing-v99.ipa",
     "extract_code": "5201"
   }
 }
