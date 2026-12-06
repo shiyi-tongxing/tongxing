@@ -102,6 +102,21 @@ export function PartnerMap({ snapshot, moodEmoji }: Props) {
       return;
     }
 
+    // v98：ready 之后仍持续心跳检测，若瓦片在屏幕上消失（WKWebView 合成层失效），
+    // 连续 3 次失效就重建 WebView。这是 v95「单次成功即永久停止」漏洞的兜底。
+    if (msg.type === 'mapstalled') {
+      console.warn('[同行] 地图 ready 后瓦片消失，重建 WebView');
+      everRendered.current = false;
+      if (reloadAttempts.current < 4) {
+        reloadAttempts.current += 1;
+        setRenderState('loading');
+        setTimeout(() => setMapKey((k) => k + 1), 200);
+      } else {
+        setRenderState('failed');
+      }
+      return;
+    }
+
     if (msg.type !== 'tilecheck') return;
     // v86：容器高度为 0 说明 iOS 首次布局还没撑开，不算真正失败——
     // 让 WebView 内的 ResizeObserver/fixSize 继续处理，这里不触发重建。
@@ -345,37 +360,68 @@ ${leafletJs}
       if (Array.isArray(window.__target)) {
         window.__updatePartner(window.__target[0], window.__target[1], window.__target[2]);
       }
-      // v95：瓦片渲染检测改为「周期性自愈」，根治 iOS 冷启动偶发白屏。
-      // 旧版只在 2.5 秒时检测一次：那一刻若容器高度还是 0（被原生端忽略）或瓦片
-      // 尚未加载完（网络慢），就再无第二次机会 → 永久粉底空白，只能杀进程重开。
-      // 新版每 1.2 秒检测一次，容器为 0 就持续 invalidateSize，瓦片为 0 就主动
-      // 重绘瓦片层，直到真正渲染成功；连续 15 次（18 秒）仍失败才由原生端兜底。
+      // v98：根治 iOS 地图白屏。
+      // v95 的漏洞：只数 img.leaflet-tile-loaded 这个 class，一旦加载 >0 就上报成功
+      // 并永久停止检测。但 iOS WKWebView 在合成层失效时，瓦片 DOM/class 都在、
+      // 屏幕却一片空白（正是用户截图状态）；此时兜底遮罩被撤、自愈也停了 → 永久白屏。
+      // v98 三点加固：
+      //  1) 检测「真实可见瓦片」：class + complete + naturalWidth>0 + getBoundingClientRect 有面积；
+      //  2) 连续 2 次可见才算就绪，杜绝单次误判；
+      //  3) 就绪后保留低频心跳，瓦片消失则 redraw 自愈，连续 3 次消失则上报原生重建 WebView。
       var checkCount = 0;
+      var visibleStreak = 0;
+      var goneStreak = 0;
+      var everReady = false;
       var tileLayerRef = null;
       try { tileLayerRef = map.__tileLayer; } catch(e){}
+      function visibleTiles(){
+        var imgs = document.querySelectorAll('img.leaflet-tile-loaded');
+        var n = 0;
+        for (var i=0;i<imgs.length;i++){
+          var im = imgs[i];
+          try {
+            var r = im.getBoundingClientRect();
+            if (im.complete && im.naturalWidth > 0 && r.width > 0 && r.height > 0) n++;
+          } catch(e){}
+        }
+        return n;
+      }
       function checkTiles(){
         checkCount++;
         try {
           var el = document.getElementById('map');
-          // 每次检测都先重算尺寸：iOS 嵌在 ScrollView 里高度可能延迟撑开
           fixSize();
           var h = el ? el.clientHeight : 0;
-          var loaded = document.querySelectorAll('img.leaflet-tile-loaded').length;
-          if (loaded > 0 && h > 0) {
-            // 真正渲染成功，上报一次 ready 后停止轮询
-            post({type:'tilecheck', loaded: loaded, h: h});
+          var loaded = visibleTiles();
+          // 首帧尺寸上报（诊断用）
+          if (checkCount === 1) post({type:'sizeinfo', h: h, loaded: loaded});
+          if (h <= 0) {
+            // 容器还没撑开：持续重算，等待布局
+            if (checkCount < 15) setTimeout(checkTiles, 1200);
             return;
           }
-          // 高度已撑开但瓦片仍为 0：主动重绘瓦片层，逼 Leaflet 重新请求
-          if (h > 0 && loaded === 0 && tileLayerRef && checkCount % 3 === 0) {
-            try { tileLayerRef.redraw(); } catch(e){}
+          if (loaded > 0) {
+            visibleStreak++;
+            goneStreak = 0;
+            if (!everReady) {
+              if (visibleStreak >= 2) {
+                everReady = true;
+                post({type:'tilecheck', loaded: loaded, h: h});
+              }
+            }
+            // 就绪后仍低频心跳（每 3 秒），确认瓦片持续可见
+            if (everReady && checkCount < 90) setTimeout(checkTiles, 3000);
+            return;
           }
-          // 首帧就把最新高度报给原生（此前 h=0 被忽略的问题）
-          if (checkCount === 1) {
-            post({type:'sizeinfo', h: h, loaded: loaded});
+          // 可见瓦片为 0
+          visibleStreak = 0;
+          if (tileLayerRef && checkCount % 2 === 0) { try { tileLayerRef.redraw(); } catch(e){} }
+          if (everReady) {
+            goneStreak++;
+            if (goneStreak >= 3) { post({type:'mapstalled', h: h}); return; }
           }
+          if (checkCount < 15) setTimeout(checkTiles, 1200);
         } catch(e){}
-        if (checkCount < 15) setTimeout(checkTiles, 1200);
       }
       setTimeout(checkTiles, 800);
     } catch(e) {
