@@ -1,11 +1,11 @@
 {
   "android": {
     "platform": "android",
-    "version_code": 99,
-    "version_label": "v99",
+    "version_code": 100,
+    "version_label": "v100",
     "min_supported_code": 99,
-    "changelog": "v99：双端下载提速——iOS 用 Supabase CDN 直链（快25倍），安卓一键更新走 gzip 高速源（约30MB，自动解压安装）。含 v98 地图白屏修复、v97 账号防掉。",
-    "download_url": "https://gh-proxy.com/https://github.com/shiyi-tongxing/tongxing/releases/download/v99/tongxing-v99.apk",
+    "changelog": "v100：修复激活页邮箱登录卡死（点已有账号又被弹回激活页、登录后进不了首页）。现在激活页可直接输入邮箱密码登录恢复，登录后自动校验激活状态进入首页。含 v99 下载提速、v98 地图修复、v97 账号防掉。",
+    "download_url": "https://gh-proxy.com/https://github.com/shiyi-tongxing/tongxing/releases/download/v100/tongxing-v100.apk",
     "extract_code": "5201"
   },
   "ios": {
