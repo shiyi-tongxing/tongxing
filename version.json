@@ -10,11 +10,11 @@
   },
   "ios": {
     "platform": "ios",
-    "version_code": 99,
-    "version_label": "v99",
+    "version_code": 101,
+    "version_label": "v101",
     "min_supported_code": 99,
-    "changelog": "v99：双端下载提速——iOS 用 Supabase CDN 直链（快25倍），安卓一键更新走 gzip 高速源（约30MB，自动解压安装）。含 v98 地图白屏修复、v97 账号防掉。",
-    "download_url": "https://vrxpmzashzvuzhbizqph.supabase.co/storage/v1/object/public/releases/tongxing-v99.ipa",
+    "changelog": "v101：更新提示改为每次都弹，弹窗新增「本次不更新」(本次跳过、重启后仍提示)。含 v100 激活页邮箱登录卡死修复、v99 下载提速、v98 地图修复、v97 账号防掉。",
+    "download_url": "https://vrxpmzashzvuzhbizqph.supabase.co/storage/v1/object/public/releases/tongxing-v101.ipa",
     "extract_code": "5201"
   }
 }
