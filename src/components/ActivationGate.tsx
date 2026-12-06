@@ -4,7 +4,6 @@ import {
   ScrollView, KeyboardAvoidingView, Platform,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
-import { router } from 'expo-router';
 import { checkActivation, redeemActivationCode, REDEEM_ERROR_TEXT } from '@/lib/activation';
 
 /**
@@ -20,6 +19,12 @@ export default function ActivationGate({ children }: { children: React.ReactNode
   const [error, setError] = React.useState('');
   const [copiedQQ, setCopiedQQ] = React.useState(false);
   const [offline, setOffline] = React.useState(false);
+  // v100：登录入口内嵌到闸门页，避免 router 跳转被闸门挡住导致卡死
+  const [showLogin, setShowLogin] = React.useState(false);
+  const [loginEmail, setLoginEmail] = React.useState('');
+  const [loginPwd, setLoginPwd] = React.useState('');
+  const [loginBusy, setLoginBusy] = React.useState(false);
+  const [loginErr, setLoginErr] = React.useState('');
 
   const copyQQ = async () => {
     try {
@@ -72,6 +77,35 @@ export default function ActivationGate({ children }: { children: React.ReactNode
     }
   };
 
+  // v100：闸门页内直接用邮箱登录恢复账号。
+  // 旧版 router.push('/account') 会被本闸门挡死（未激活时不渲染 Stack），
+  // 导致一登录就回到激活页。这里登录后就地重新校验激活状态并放行。
+  const doLogin = async () => {
+    if (loginBusy) return;
+    setLoginErr('');
+    if (!loginEmail.includes('@')) { setLoginErr('请填写正确的邮箱'); return; }
+    if (loginPwd.length < 6) { setLoginErr('密码至少 6 位'); return; }
+    setLoginBusy(true);
+    try {
+      const { signInWithEmail } = await import('@/lib/account');
+      await signInWithEmail(loginEmail.trim(), loginPwd);
+      // 账号已切换为邮箱账号，重新查服务端激活状态（激活码绑在账号上）
+      const res = await checkActivation();
+      if (res.active) {
+        // 恢复云端数据后放行进入首页
+        void import('@/lib/cloudBackup').then((m) => m.restoreFromCloud(true)).catch(() => false);
+        setActive(true);
+        setOffline(false);
+      } else {
+        setLoginErr('该邮箱账号尚未激活，请确认是否用当初绑定的邮箱登录');
+      }
+    } catch (e: any) {
+      setLoginErr(e?.message ?? '登录失败，请检查邮箱和密码后重试');
+    } finally {
+      setLoginBusy(false);
+    }
+  };
+
   if (checking) {
     return (
       <View style={[styles.screen, styles.center]}>
@@ -108,50 +142,101 @@ export default function ActivationGate({ children }: { children: React.ReactNode
           </View>
         )}
 
-        <View style={styles.card}>
-          <Text style={styles.label}>激活码</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="例如 TX-AB3D7K9Q"
-            placeholderTextColor="#C9A8B6"
-            value={code}
-            onChangeText={(t) => { setCode(t.toUpperCase()); setError(''); }}
-            autoCapitalize="characters"
-            autoCorrect={false}
-            editable={!busy}
-            returnKeyType="go"
-            onSubmitEditing={doRedeem}
-          />
-          {!!error && <Text style={styles.error}>{error}</Text>}
+        {!showLogin ? (
+          <View style={styles.card}>
+            <Text style={styles.label}>激活码</Text>
+            <TextInput
+              style={styles.input}
+              placeholder="例如 TX-AB3D7K9Q"
+              placeholderTextColor="#C9A8B6"
+              value={code}
+              onChangeText={(t) => { setCode(t.toUpperCase()); setError(''); }}
+              autoCapitalize="characters"
+              autoCorrect={false}
+              editable={!busy}
+              returnKeyType="go"
+              onSubmitEditing={doRedeem}
+            />
+            {!!error && <Text style={styles.error}>{error}</Text>}
 
-          <TouchableOpacity
-            style={[styles.button, busy && styles.buttonDisabled]}
-            onPress={doRedeem}
-            disabled={busy || !code.trim()}
-            activeOpacity={0.85}
-          >
-            {busy ? (
-              <ActivityIndicator color="#fff" size="small" />
-            ) : (
-              <Text style={styles.buttonText}>激 活</Text>
-            )}
-          </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.button, busy && styles.buttonDisabled]}
+              onPress={doRedeem}
+              disabled={busy || !code.trim()}
+              activeOpacity={0.85}
+            >
+              {busy ? (
+                <ActivityIndicator color="#fff" size="small" />
+              ) : (
+                <Text style={styles.buttonText}>激 活</Text>
+              )}
+            </TouchableOpacity>
 
-          <Text style={styles.hint}>
-            激活成功后，同一激活码可在对象手机上再激活一次（共 2 台）。
-          </Text>
-        </View>
+            <Text style={styles.hint}>
+              激活成功后，同一激活码可在对象手机上再激活一次（共 2 台）。
+            </Text>
+          </View>
+        ) : (
+          <View style={styles.card}>
+            <Text style={styles.label}>邮箱</Text>
+            <TextInput
+              style={styles.input}
+              placeholder="当初绑定的邮箱"
+              placeholderTextColor="#C9A8B6"
+              value={loginEmail}
+              onChangeText={(t) => { setLoginEmail(t); setLoginErr(''); }}
+              autoCapitalize="none"
+              keyboardType="email-address"
+              autoCorrect={false}
+              editable={!loginBusy}
+            />
+            <Text style={[styles.label, { marginTop: 14 }]}>密码</Text>
+            <TextInput
+              style={styles.input}
+              placeholder="密码"
+              placeholderTextColor="#C9A8B6"
+              value={loginPwd}
+              onChangeText={(t) => { setLoginPwd(t); setLoginErr(''); }}
+              secureTextEntry
+              editable={!loginBusy}
+              returnKeyType="go"
+              onSubmitEditing={doLogin}
+            />
+            {!!loginErr && <Text style={styles.error}>{loginErr}</Text>}
+
+            <TouchableOpacity
+              style={[styles.button, loginBusy && styles.buttonDisabled]}
+              onPress={doLogin}
+              disabled={loginBusy || !loginEmail.trim() || !loginPwd}
+              activeOpacity={0.85}
+            >
+              {loginBusy ? (
+                <ActivityIndicator color="#fff" size="small" />
+              ) : (
+                <Text style={styles.buttonText}>登录并恢复</Text>
+              )}
+            </TouchableOpacity>
+
+            <TouchableOpacity onPress={() => { setShowLogin(false); setLoginErr(''); }} activeOpacity={0.7}>
+              <Text style={styles.hint}>← 返回输入激活码</Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
         <View style={styles.foot}>
-          {/* v97：老用户被激活码满员卡住时，可直接用绑定的邮箱登录恢复账号（激活状态跟着账号走） */}
-          <TouchableOpacity
-            style={styles.loginBtn}
-            onPress={() => router.push('/account')}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.loginBtnText}>已有账号？用邮箱登录恢复</Text>
-          </TouchableOpacity>
-          <Text style={styles.loginTip}>之前绑定过邮箱的，用邮箱登录即可自动恢复激活，无需重输激活码</Text>
+          {/* v100：改为内嵌登录表单，不再 router 跳转（跳转会被本闸门挡住） */}
+          {!showLogin && (
+            <>
+              <TouchableOpacity
+                style={styles.loginBtn}
+                onPress={() => setShowLogin(true)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.loginBtnText}>已有账号？用邮箱登录恢复</Text>
+              </TouchableOpacity>
+              <Text style={styles.loginTip}>之前绑定过邮箱的，用邮箱登录即可自动恢复激活，无需重输激活码</Text>
+            </>
+          )}
           <Text style={styles.footText}>还没有激活码？购买后联系卖家获取</Text>
           <TouchableOpacity
             onPress={() => { void copyQQ(); }}
