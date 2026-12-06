@@ -21,6 +21,9 @@ export async function saveSettings(settings: DisplaySettings): Promise<void> {
   if (bridge?.refreshWidgets) {
     try { await bridge.refreshWidgets(); } catch {}
   }
+  // v96：设置变更后同步备份到云端（fire-and-forget，绝不阻塞 UI）。
+  // 动态 import 避免 cloudBackup 与 settings 循环依赖。
+  void import('./cloudBackup').then((m) => m.backupToCloud()).catch(() => {});
 }
 
 /** 更新部分设置 */

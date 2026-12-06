@@ -215,6 +215,12 @@ export function PartnerProvider({ children }: { children: React.ReactNode }) {
           return;
         }
         await initApp();
+        // v96：重装/换机后先把云端备份的本地数据（设置/心情/常用地点）拉回来，
+        // 再 reloadSettings 让界面读到恢复后的值。3 秒超时 + 失败静默，不卡首页。
+        await Promise.race([
+          import('@/lib/cloudBackup').then((m) => m.restoreFromCloud()).catch(() => false),
+          new Promise((r) => setTimeout(() => r(false), 3000)),
+        ]);
         await Promise.all([reloadProfile(), reloadSettings()]);
         // 截屏共享：缓存当前用户 id，供 Realtime 订阅过滤用（失败不影响主流程）
         void import('@/lib/screenShare').then((m) => m.initScreenShare()).catch(() => {});

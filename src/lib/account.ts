@@ -151,11 +151,15 @@ export async function finishEmailLink(): Promise<{ done: boolean; message: strin
   const pending = await AsyncStorage.getItem(PENDING_PASSWORD_KEY);
   if (!pending) {
     // 没有暂存密码（比如 APP 被杀后重装）：直接认为绑定已完成，可用密码登录
+    await import('./emailAnchor').then((m) => m.saveEmailAnchor(info.email!)).catch(() => {});
     return { done: true, message: '邮箱已确认，请直接用邮箱密码登录' };
   }
   const { error } = await supabase.auth.updateUser({ password: pending });
   if (error) throw new Error(mapAuthError(error.message));
   await AsyncStorage.removeItem(PENDING_PASSWORD_KEY);
+  // v96：记下邮箱锚点。日后 token 全失效时凭它阻止「静默新建匿名账号」，
+  // 引导用户用邮箱登录恢复原 user_id。
+  await import('./emailAnchor').then((m) => m.saveEmailAnchor(info.email!)).catch(() => {});
   return { done: true, message: '绑定完成，以后用这个邮箱密码登录即可恢复数据' };
 }
 
@@ -172,6 +176,8 @@ export async function signInWithEmail(email: string, password: string): Promise<
     password,
   });
   if (error) throw new Error(mapAuthError(error.message));
+  // v96：登录成功即写锚点，确保此后 token 失效不会新建匿名账号
+  await import('./emailAnchor').then((m) => m.saveEmailAnchor(email)).catch(() => {});
 }
 
 /** 修改密码（已绑定邮箱的账号） */

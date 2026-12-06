@@ -49,6 +49,34 @@ export default function HomeScreen() {
     return () => unsub();
   }, []);
 
+  // v96：掉号引导——本机曾绑定邮箱但当前是匿名/未登录态时，
+  // 弹窗提示用邮箱登录恢复原账号（避免新建匿名账号导致配对错乱、对方看不到位置）。
+  React.useEffect(() => {
+    if (loading || isDemoMode()) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const [{ getAccountInfo }, { needsEmailLogin }] = await Promise.all([
+          import('@/lib/account'),
+          import('@/lib/emailAnchor'),
+        ]);
+        const info = await getAccountInfo();
+        const need = await needsEmailLogin(info.isAnonymous, !!info.userId);
+        if (need && !cancelled) {
+          Alert.alert(
+            '需要重新登录',
+            '检测到你的账号登录状态已失效。请用之前绑定的邮箱密码登录，恢复原来的账号和数据（配对、位置、激活都不会丢）。',
+            [
+              { text: '稍后', style: 'cancel' },
+              { text: '去登录', onPress: () => router.push('/account') },
+            ],
+          );
+        }
+      } catch {}
+    })();
+    return () => { cancelled = true; };
+  }, [loading]);
+
   const handleDiagnose = async () => {
     setDiagnosing(true);
     try {

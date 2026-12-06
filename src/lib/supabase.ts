@@ -146,7 +146,21 @@ export async function ensureSignedIn(): Promise<string> {
   const restored = await restoreExistingSession();
   if (restored) return restored;
 
-  // 实在没有可信凭证（首次安装）才新建匿名账号。
+  // v96：凭证全部失效时，若本机曾绑定过邮箱账号，绝不静默新建匿名账号——
+  // 新建会让 user_id 变化、配对错乱、对方显示「位置过期」。改为抛特定错误，
+  // 由界面引导用户用邮箱登录恢复原账号（user_id 不变，数据全在）。
+  try {
+    const anchor = await import('./emailAnchor').then((m) => m.getEmailAnchor());
+    if (anchor) {
+      const err: any = new Error('账号需要重新登录：请用绑定的邮箱密码登录以恢复数据');
+      err.code = 'EMAIL_LOGIN_REQUIRED';
+      throw err;
+    }
+  } catch (e: any) {
+    if (e?.code === 'EMAIL_LOGIN_REQUIRED') throw e;
+  }
+
+  // 实在没有可信凭证、也从未绑过邮箱（首次安装）才新建匿名账号。
   const { data: signIn, error } = await supabase.auth.signInAnonymously();
   if (error) throw new Error('登录失败：' + error.message);
   if (!signIn.session?.user) throw new Error('登录失败：未获取到用户信息');

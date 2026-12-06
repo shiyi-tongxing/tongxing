@@ -74,6 +74,9 @@ export default function AccountScreen() {
       } else {
         await signInWithEmail(email, password);
         await reloadProfile();
+        // v96：登录成功后立刻从云端恢复本地数据（设置/心情/常用地点），
+        // 强制拉取（force），不受「当日已恢复」限制，确保重装后首次登录必恢复。
+        void import('@/lib/cloudBackup').then((m) => m.restoreFromCloud(true)).catch(() => {});
         Alert.alert('登录成功', '已恢复你的账号数据', [
           { text: '好的', onPress: () => void load() },
         ]);
@@ -110,6 +113,8 @@ export default function AccountScreen() {
       const r = await finishEmailLink();
       if (r.done) {
         await reloadProfile();
+        // v96：账号固定后立刻把当前本地数据备份到云端，作为日后恢复的基线
+        void import('@/lib/cloudBackup').then((m) => m.backupToCloud()).catch(() => {});
         Alert.alert('绑定完成 ✓', r.message, [{ text: '好的', onPress: () => void load() }]);
       } else {
         Alert.alert('还没确认', r.message);
