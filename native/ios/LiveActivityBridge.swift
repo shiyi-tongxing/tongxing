@@ -50,7 +50,14 @@ class LiveActivityBridge: NSObject {
     let attributes = IslandAttributes(pairId: pairId)
 
     if let existing = Activity<IslandAttributes>.activities.first {
-      // 已存在 -> 更新，避免重复启动多个
+      // v93 省电：内容完全一致时不再 update。
+      // 后台定位每 60s 采集一次，绝大多数时候位置/距离/电量/悄悄话都没变，
+      // 过去每次都真实调用 ActivityKit.update 唤醒灵动岛，是待机发热的主要来源。
+      // ContentState 已 Hashable，可直接比对；timeText 精确到分钟，跨分钟仍会正常刷新。
+      if existing.contentState == state {
+        resolve(true)
+        return
+      }
       Task {
         await existing.update(using: state)
         resolve(true)

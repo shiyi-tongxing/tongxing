@@ -22,6 +22,21 @@ async function getPartnerWhisperText(): Promise<string> {
 let lastSnap: PartnerSnapshot | null = null;
 let lastSettings: DisplaySettings | null = null;
 
+/** v93 省电：灵动岛展示内容指纹。后台每 60s 采集一次，静止时展示内容几乎不变，
+ *  过去每次都真实调用 ActivityKit.update 唤醒灵动岛，是 iOS 待机发热的主因。
+ *  指纹忽略 timeText（时间文案每分钟都会变，但它不来自伴侣数据的实质变化），
+ *  只在实质内容（位置/距离/电量/悄悄话/背景/在线状态）变化时才更新灵动岛。 */
+let lastIslandFingerprint = '';
+/** 兜底：即使内容没变，最多 10 分钟强制刷新一次，防止灵动岛被系统回收后起不来、时间停在旧值 */
+const ISLAND_MAX_QUIET_MS = 10 * 60_000;
+let lastIslandUpdateAt = 0;
+
+/** 生成灵动岛展示内容指纹（忽略时间文案） */
+function islandFingerprint(payload: Record<string, any>): string {
+  const { timeText: _t, ...rest } = payload;
+  return JSON.stringify(rest);
+}
+
 /**
  * iOS 灵动岛（Live Activity）桥接。
  * 原生模块未接入 / 安卓平台时全部静默降级，不影响主功能。
@@ -134,7 +149,21 @@ export async function syncLiveActivityFromSnapshot(
   }
   try {
     const payload = await buildPayload(snap);
+    const fp = islandFingerprint(payload);
+    const now = Date.now();
+    const quietEnough = now - lastIslandUpdateAt < ISLAND_MAX_QUIET_MS;
+
+    // v93 省电：内容没实质变化、且距上次刷新未超过兜底时间时，跳过 ActivityKit 更新。
+    // 但要先确认活动还在——若已被系统回收，必须重新拉起，否则灵动岛会消失。
+    if (fp === lastIslandFingerprint && quietEnough) {
+      let active = true;
+      try { active = await b.isActive(); } catch {}
+      if (active) return;
+    }
+
     await b.startOrUpdate(JSON.stringify(payload));
+    lastIslandFingerprint = fp;
+    lastIslandUpdateAt = now;
   } catch (e) {
     console.warn('[同行] 灵动岛更新失败:', e);
   }
@@ -166,6 +195,9 @@ export async function refreshLiveActivityBackground(): Promise<void> {
   try {
     const payload = await buildPayload(snap);
     await b.startOrUpdate(JSON.stringify(payload));
+    // v93：换背景已真实重绘，同步指纹，避免下次常规同步误判为「内容未变」而跳过
+    lastIslandFingerprint = islandFingerprint(payload);
+    lastIslandUpdateAt = Date.now();
   } catch (e) {
     console.warn('[同行] 锁屏背景刷新失败:', e);
   }

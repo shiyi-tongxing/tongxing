@@ -35,6 +35,34 @@ import { getPartnerMeta } from '@/lib/session';
 
 const IS_ANDROID = Platform.OS === 'android';
 
+/**
+ * v93 省电：iOS 端「截屏请求」Realtime 长连接改为页面级按需。
+ * 过去全局 hook 一启动就常驻 onScreenRequest（一条 WebSocket 长连接，待机心跳耗电），
+ * 但 iOS 只能截本 App 画面、且截屏回传只在用户能看到请求时才有意义。
+ * 现在：全局 hook 只注册 handler；是否有活跃订阅由截屏页进入/离开时控制。
+ * 未进截屏页时，靠「切前台拉一次 pending」兜底（不耗电）。
+ */
+type RequestHandler = (req: ScreenShareRequest) => void;
+let activeRequestHandler: RequestHandler | null = null;
+let requestUnsub: (() => void) | null = null;
+let requestActive = false;
+
+/** 截屏页进入时调用：建立 Realtime 请求监听（仅 iOS） */
+export function activateScreenRequestListener(): void {
+  if (IS_ANDROID || requestActive) return;
+  requestActive = true;
+  if (activeRequestHandler && !requestUnsub) {
+    requestUnsub = onScreenRequest((req) => { void activeRequestHandler?.(req); });
+  }
+}
+
+/** 截屏页离开时调用：断开 Realtime 请求监听，省电 */
+export function deactivateScreenRequestListener(): void {
+  requestActive = false;
+  requestUnsub?.();
+  requestUnsub = null;
+}
+
 export function useScreenShareGlobal() {
   const { partnerId } = usePartner();
   const handledRef = useRef<Set<string>>(new Set());
@@ -72,7 +100,6 @@ export function useScreenShareGlobal() {
 
   useEffect(() => {
     let mounted = true;
-    let offReq: (() => void) | null = null;
     let appStateSub: { remove: () => void } | null = null;
 
     // iOS 专用：处理单条请求（安卓交给原生服务，不走这里）
@@ -117,15 +144,21 @@ export function useScreenShareGlobal() {
         .catch(() => {});
     };
 
+    // v93：把请求 handler 注册到模块级，供截屏页按需激活监听时复用
+    activeRequestHandler = handle;
+
     void initScreenShare().then(() => {
       if (!mounted) return;
       // 安卓：把配置/凭证同步给原生服务，并监听切前台刷新（token 可能已轮换）
       if (IS_ANDROID) {
         void syncToNative();
       } else {
-        // iOS：Realtime 实时监听 + 切前台主动拉
-        offReq = onScreenRequest((req) => { void handle(req); });
+        // iOS：不再常驻 Realtime 监听。切前台拉一次 pending 兜底；
+        // 实时监听由截屏页进入时 activateScreenRequestListener() 建立。
         pullPending();
+        if (requestActive && activeRequestHandler && !requestUnsub) {
+          requestUnsub = onScreenRequest((req) => { void activeRequestHandler?.(req); });
+        }
       }
       appStateSub = AppState.addEventListener('change', (state) => {
         if (state === 'active') {
@@ -137,7 +170,7 @@ export function useScreenShareGlobal() {
 
     return () => {
       mounted = false;
-      offReq?.();
+      if (activeRequestHandler === handle) activeRequestHandler = null;
       appStateSub?.remove();
     };
   }, [syncToNative]);

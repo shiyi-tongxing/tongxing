@@ -1,19 +1,19 @@
 {
   "android": {
     "platform": "android",
-    "version_code": 92,
-    "version_label": "v92",
+    "version_code": 93,
+    "version_label": "v93",
     "min_supported_code": 1,
-    "changelog": "修复对方（安卓）静止或息屏时位置时间停在旧时刻、苹果端显示「位置可能已过期/不在线」的问题：位置上报时间戳改用真实上报时刻，并修正静止缓存坐标被误判为重复而跳过上报的逻辑。保持心跳时间戳新鲜，在线状态更准。v91 的相册上传、小组件50米内「就在你身边」等功能全部保留。 [publish 202612060842]",
+    "changelog": "v93 省电优化：灵动岛内容无变化不再重绘（iOS 待机发热主因）、截屏请求监听改为进入截屏页才连接、减少后台常驻耗电。位置实时性、v92 位置过期修复、v91 相册上传等功能全部保留。",
     "download_url": "https://pan.baidu.com/s/1Q8-URJi2WBkK6cPDieXMsw",
     "extract_code": "5201"
   },
   "ios": {
     "platform": "ios",
-    "version_code": 92,
-    "version_label": "v92",
+    "version_code": 93,
+    "version_label": "v93",
     "min_supported_code": 1,
-    "changelog": "修复对方（安卓）静止或息屏时位置时间停在旧时刻、苹果端显示「位置可能已过期/不在线」的问题：位置上报时间戳改用真实上报时刻，并修正静止缓存坐标被误判为重复而跳过上报的逻辑。保持心跳时间戳新鲜，在线状态更准。v91 的相册上传、小组件50米内「就在你身边」等功能全部保留。 [publish 202612060842]",
+    "changelog": "v93 省电优化：灵动岛内容无变化不再重绘（iOS 待机发热主因）、截屏请求监听改为进入截屏页才连接、减少后台常驻耗电。位置实时性、v92 位置过期修复、v91 相册上传等功能全部保留。",
     "download_url": "https://pan.baidu.com/s/1Q8-URJi2WBkK6cPDieXMsw",
     "extract_code": "5201"
   }

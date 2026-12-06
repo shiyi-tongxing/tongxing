@@ -6,6 +6,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { usePartner } from '@/hooks/usePartner';
+import { activateScreenRequestListener, deactivateScreenRequestListener } from '@/hooks/useScreenShareGlobal';
 import { theme } from '@/theme';
 import ZoomableImageView from '@/components/ZoomableImageView';
 import {
@@ -134,6 +135,9 @@ export default function ScreenSharePage() {
 
   useEffect(() => {
     initScreenShare().catch(() => {});
+    // v93 省电：进入截屏页才建立「请求」Realtime 监听，离开即断开。
+    // 安卓由原生常驻服务处理，此函数内部会自动跳过。
+    activateScreenRequestListener();
     refreshEnabled();
     void refreshCapState();
     loadLatestIncoming().then((r) => { if (r) showImage(r.row); }).catch(() => {});
@@ -149,6 +153,7 @@ export default function ScreenSharePage() {
     });
     return () => {
       offShares();
+      deactivateScreenRequestListener();
       appStateSub.remove();
       if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
     };
