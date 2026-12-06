@@ -15,10 +15,12 @@ import com.facebook.react.bridge.WritableMap
 import com.facebook.react.modules.core.DeviceEventManagerModule
 import java.io.BufferedInputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
+import java.util.zip.GZIPInputStream
 
 /**
  * 应用内一键更新：下载直链 APK 到应用私有目录，再拉起系统安装器。
@@ -161,10 +163,42 @@ class ApkUpdaterModule(private val ctx: ReactApplicationContext) : ReactContextB
                     return@execute
                 }
 
+                // v99：高速源下载的是 gzip 压缩的 APK（约 30MB，绕过 50MB 上传限制），
+                // 下载完成后解压成真正的 APK 再交给系统安装器。
+                var installFile = outFile
+                if (safeName.endsWith(".gz")) {
+                    val apkName = safeName.removeSuffix(".gz")
+                    val apkFile = File(dir, apkName)
+                    if (apkFile.exists()) apkFile.delete()
+                    try {
+                        GZIPInputStream(FileInputStream(outFile)).use { gis ->
+                            FileOutputStream(apkFile).use { fos ->
+                                val buf = ByteArray(64 * 1024)
+                                var len: Int
+                                while (gis.read(buf).also { len = it } != -1) {
+                                    fos.write(buf, 0, len)
+                                }
+                                fos.flush()
+                            }
+                        }
+                    } catch (e: Exception) {
+                        promise.reject("DECOMPRESS_FAILED", "解压安装包失败：${e.message}")
+                        outFile.delete()
+                        return@execute
+                    }
+                    outFile.delete()
+                    installFile = apkFile
+                    if (installFile.length() < 1024 * 1024) {
+                        promise.reject("FILE_TOO_SMALL", "解压后的安装包过小")
+                        installFile.delete()
+                        return@execute
+                    }
+                }
+
                 val uri: Uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                    FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", outFile)
+                    FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", installFile)
                 } else {
-                    Uri.fromFile(outFile)
+                    Uri.fromFile(installFile)
                 }
                 val intent = Intent(Intent.ACTION_VIEW).apply {
                     setDataAndType(uri, "application/vnd.android.package-archive")

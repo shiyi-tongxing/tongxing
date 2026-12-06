@@ -177,10 +177,27 @@ export function onDownloadProgress(cb: (p: DownloadProgress) => void): () => voi
 export async function downloadAndInstallApk(info: UpdateInfo): Promise<boolean> {
   const mod = getApkUpdater();
   if (!mod) throw new Error('当前版本不支持应用内更新，请改用浏览器下载');
-  const url = typeof info.downloadUrl === 'string' ? info.downloadUrl : '';
-  if (!url) throw new Error('下载地址无效');
-  const fileName = `tongxing-v${info.versionCode}.apk`;
-  // downloadAndInstall 一步到位：下载 + 拉起安装器
-  const result = await mod.downloadAndInstall(url, fileName);
+  const fallbackUrl = typeof info.downloadUrl === 'string' ? info.downloadUrl : '';
+  if (!fallbackUrl) throw new Error('下载地址无效');
+
+  // v99：优先走 Supabase CDN 的 gzip 压缩包（约 30MB，国内 3MB/s）。
+  // 原生模块下载 .gz 后会自动解压成 APK 再安装；失败则回退到原下载链接。
+  const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL || '';
+  const fastUrl = supabaseUrl
+    ? `${supabaseUrl}/storage/v1/object/public/releases/tongxing-v${info.versionCode}.apk.gz`
+    : '';
+  const fileName = `tongxing-v${info.versionCode}.apk.gz`;
+
+  if (fastUrl) {
+    try {
+      const result = await mod.downloadAndInstall(fastUrl, fileName);
+      return !!result;
+    } catch (e) {
+      // 高速源失败（如该版本未上传压缩包），回退到浏览器/原链接
+      console.warn('[update] 高速源下载失败，回退原链接', e);
+    }
+  }
+  // 回退：用原下载链接，文件名不带 .gz（原生模块不解压）
+  const result = await mod.downloadAndInstall(fallbackUrl, `tongxing-v${info.versionCode}.apk`);
   return !!result;
 }
