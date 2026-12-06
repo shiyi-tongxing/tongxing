@@ -106,28 +106,27 @@ export async function ignoreUpdate(versionCode: number): Promise<void> {
 }
 
 /**
- * 构造带提取码的完整下载链接（百度网盘支持 ?pwd=）。
- * v81：抽成独立函数，便于弹窗展示与复制，避免“点更新没反应”。
+ * 构造下载链接。
+ * v96：GitHub Release 直链无需提取码，去掉 ?pwd= 拼接——
+ * 旧的 ?pwd=5201 会让直链在 iOS Safari 打开时“没反应”。
  */
 export function buildDownloadUrl(info: UpdateInfo): string {
-  if (!info.downloadUrl) return '';
-  const sep = info.downloadUrl.includes('?') ? '&' : '?';
-  return info.extractCode ? `${info.downloadUrl}${sep}pwd=${info.extractCode}` : info.downloadUrl;
+  return info.downloadUrl || '';
 }
 
 /**
  * 打开网盘下载页。
  * v81 修复“点更新没反应”：
- *  1) 先把完整链接+提取码复制到剪贴板——即使外部浏览器拉起失败，用户也能手动粘贴下载；
+ *  1) 先把下载链接复制到剪贴板——即使外部浏览器拉起失败，用户也能手动粘贴下载；
  *  2) 用 canOpenURL 预判，能打开就打开；
  *  3) 返回是否成功拉起外部链接，让弹窗给出明确反馈，绝不静默失败。
  */
 export async function openUpdateDownload(info: UpdateInfo): Promise<boolean> {
   const url = buildDownloadUrl(info);
   if (!url) return false;
-  // 兜底：无论能否拉起浏览器，都把链接写进剪贴板
+  // 兜底：无论能否拉起浏览器，都把纯净直链写进剪贴板
   try {
-    await Clipboard.setStringAsync(`${url}\n提取码：${info.extractCode}`);
+    await Clipboard.setStringAsync(url);
   } catch {}
   try {
     const canOpen = await Linking.canOpenURL(url);

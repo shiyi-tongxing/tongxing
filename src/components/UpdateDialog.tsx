@@ -38,8 +38,8 @@ export default function UpdateDialog({ info, onClose }: Props) {
       await downloadAndInstallApk(info);
       setHint('下载完成，请在弹出的界面点击安装（数据不会丢）');
     } catch (e: any) {
-      setHint(`一键更新失败：${e?.message || '请改用浏览器下载'}；链接和提取码已复制`);
-      try { await Clipboard.setStringAsync(`${buildDownloadUrl(info)}\n提取码：${info.extractCode}`); } catch {}
+      setHint(`一键更新失败：${e?.message || '请改用浏览器下载'}；下载链接已复制`);
+      try { await Clipboard.setStringAsync(buildDownloadUrl(info)); } catch {}
     } finally {
       setInstalling(false);
     }
@@ -48,28 +48,19 @@ export default function UpdateDialog({ info, onClose }: Props) {
   const goUpdate = async () => {
     const opened = await openUpdateDownload(info);
     if (opened) {
-      // 已拉起浏览器：链接与提取码已复制到剪贴板，提示用户即可，不再直接关闭
-      setHint('已打开浏览器，链接和提取码也已复制，粘贴即可下载');
+      setHint('已打开浏览器，下载链接也已复制，粘贴即可下载');
     } else {
-      // v81：浏览器拉起失败时绝不静默——保留弹窗并明确告知手动步骤
-      setHint('未能自动打开浏览器，下载链接和提取码已复制，请打开浏览器粘贴下载');
+      // 浏览器拉起失败时绝不静默——保留弹窗并明确告知手动步骤
+      setHint('未能自动打开浏览器，下载链接已复制，请打开浏览器粘贴下载');
     }
   };
   const copyLink = async () => {
     const url = buildDownloadUrl(info);
     try {
-      await Clipboard.setStringAsync(`${url}\n提取码：${info.extractCode}`);
-      setHint('下载链接和提取码已复制，去浏览器粘贴即可');
+      await Clipboard.setStringAsync(url);
+      setHint('下载链接已复制，去浏览器粘贴即可');
     } catch {
-      setHint(`${url}\n提取码：${info.extractCode}`);
-    }
-  };
-  const copyCode = async () => {
-    try {
-      await Clipboard.setStringAsync(info.extractCode);
-      setHint('提取码已复制');
-    } catch {
-      setHint(`提取码：${info.extractCode}`);
+      setHint(url);
     }
   };
   const later = async () => {
@@ -94,13 +85,6 @@ export default function UpdateDialog({ info, onClose }: Props) {
             <Text style={styles.changelog}>{info.changelog || '修复若干问题，优化使用体验。'}</Text>
           </ScrollView>
 
-          <View style={styles.codeRow}>
-            <Text style={styles.codeLabel}>备用提取码</Text>
-            <TouchableOpacity onPress={copyCode} style={styles.codeBtn}>
-              <Text style={styles.codeValue}>{info.extractCode}</Text>
-              <Ionicons name="copy-outline" size={14} color="#FF5C8A" />
-            </TouchableOpacity>
-          </View>
           {hint ? <Text style={styles.hint}>{hint}</Text> : null}
 
           {canInstall ? (
@@ -154,10 +138,6 @@ const styles = StyleSheet.create({
   changelogBox: { width: '100%', maxHeight: 180, backgroundColor: '#FFF8FA', borderRadius: 12, padding: 14, marginBottom: 14 },
   changelogTitle: { fontSize: 13, fontWeight: '700', color: '#FF5C8A', marginBottom: 6 },
   changelog: { fontSize: 13, color: '#5A4A50', lineHeight: 20 },
-  codeRow: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', marginBottom: 4 },
-  codeLabel: { fontSize: 13, color: '#8A757C', marginRight: 10 },
-  codeBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#FFF0F4', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8 },
-  codeValue: { fontSize: 15, fontWeight: '700', color: '#FF5C8A', letterSpacing: 2 },
   hint: { alignSelf: 'flex-start', fontSize: 12, color: '#2E9B6B', marginTop: 4, marginBottom: 6 },
   primary: { width: '100%', backgroundColor: '#FF5C8A', borderRadius: 12, paddingVertical: 13, alignItems: 'center', marginTop: 12 },
   primaryDisabled: { backgroundColor: '#F5A9BF' },
