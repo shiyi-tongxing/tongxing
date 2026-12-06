@@ -1,0 +1,42 @@
+name: Publish v94 IPA to Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      artifact_run_id:
+        description: 'IPA build run id (default: the v94 run)'
+        required: false
+        default: '47607140047'
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download IPA artifact from build run
+        uses: actions/download-artifact@v4
+        with:
+          name: couple-location-unsigned-ipa
+          path: ./artifact
+          run-id: ${{ github.event.inputs.artifact_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Rename and verify
+        run: |
+          ls -la ./artifact
+          IPA=$(find ./artifact -name '*.ipa' | head -1)
+          echo "IPA=$IPA"
+          test -n "$IPA" && test -s "$IPA"
+          cp "$IPA" ./tongxing-v94.ipa
+          ls -la ./tongxing-v94.ipa
+
+      - name: Upload to v94 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload v94 ./tongxing-v94.ipa --repo shiyi-tongxing/tongxing --clobber
+          echo "=== uploaded ==="
+          gh release view v94 --repo shiyi-tongxing/tongxing --json assets
