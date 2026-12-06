@@ -4,6 +4,7 @@ import {
   ScrollView, KeyboardAvoidingView, Platform,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
+import { router } from 'expo-router';
 import { checkActivation, redeemActivationCode, REDEEM_ERROR_TEXT } from '@/lib/activation';
 
 /**
@@ -142,6 +143,15 @@ export default function ActivationGate({ children }: { children: React.ReactNode
         </View>
 
         <View style={styles.foot}>
+          {/* v97：老用户被激活码满员卡住时，可直接用绑定的邮箱登录恢复账号（激活状态跟着账号走） */}
+          <TouchableOpacity
+            style={styles.loginBtn}
+            onPress={() => router.push('/account')}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.loginBtnText}>已有账号？用邮箱登录恢复</Text>
+          </TouchableOpacity>
+          <Text style={styles.loginTip}>之前绑定过邮箱的，用邮箱登录即可自动恢复激活，无需重输激活码</Text>
           <Text style={styles.footText}>还没有激活码？购买后联系卖家获取</Text>
           <TouchableOpacity
             onPress={() => { void copyQQ(); }}
@@ -198,6 +208,12 @@ const styles = StyleSheet.create({
   buttonText: { color: '#fff', fontSize: 16, fontWeight: '700', letterSpacing: 4 },
   hint: { marginTop: 14, fontSize: 12, color: '#B08A97', lineHeight: 18, textAlign: 'center' },
   foot: { marginTop: 36, alignItems: 'center' },
+  loginBtn: {
+    marginTop: 4, marginBottom: 8, paddingVertical: 12, paddingHorizontal: 22,
+    borderRadius: 12, borderWidth: 1.5, borderColor: '#FF5C8A', backgroundColor: '#FFF0F4',
+  },
+  loginBtnText: { color: '#FF5C8A', fontSize: 14, fontWeight: '700' },
+  loginTip: { fontSize: 11, color: '#B08A97', textAlign: 'center', lineHeight: 17, marginBottom: 18 },
   footText: { fontSize: 12, color: '#C0A0AC' },
   footLink: { marginTop: 10, fontSize: 14, fontWeight: '600', color: '#FF5C8A' },
   footTip: { marginTop: 12, fontSize: 11, color: '#C0A0AC', textAlign: 'center' },

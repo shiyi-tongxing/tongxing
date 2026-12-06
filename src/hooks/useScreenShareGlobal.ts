@@ -73,12 +73,21 @@ export function useScreenShareGlobal() {
   const syncToNative = useCallback(async () => {
     if (!IS_ANDROID) return;
     try {
-      // 1) 先读原生在后台续期过的最新凭证，注入回 JS session，消除 token 竞态
+      // v97：以「当前 JS 登录账号」为准。原生里可能残留旧匿名账号的 token，
+      // 若不加校验就注入回来，会把刚用邮箱登录的账号覆盖掉 → 一返回就掉号。
+      // 规则：原生 token 的 myUserId 必须等于当前账号，才允许注入；否则跳过，
+      //       并在第 2 步把当前账号的凭证反向推给原生覆盖旧 token。
+      const jsUserId = await getMyUserId();
+      // 1) 只在同账号时读原生续期后的最新凭证注入回 JS，消除 token 竞态
       const nativeTokens = await getNativeTokens();
-      if (nativeTokens?.accessToken && nativeTokens?.refreshToken) {
-        await applyNativeTokens(nativeTokens.accessToken, nativeTokens.refreshToken);
+      if (nativeTokens?.accessToken && nativeTokens?.refreshToken
+          && !!jsUserId && (!nativeTokens.myUserId || nativeTokens.myUserId === jsUserId)) {
+        await applyNativeTokens(
+          nativeTokens.accessToken, nativeTokens.refreshToken,
+          nativeTokens.myUserId || undefined,
+        );
       }
-      // 2) 再取统一后的凭证同步给原生（此时 JS 与原生已是同一份）
+      // 2) 取当前账号凭证同步给原生（覆盖原生残留的旧账号 token）
       const tokens = await getAuthTokens();
       const myId = await getMyUserId();
       if (!tokens || !myId || !partnerIdRef.current) return; // 未登录/未配对，不同步

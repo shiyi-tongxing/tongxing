@@ -74,9 +74,12 @@ export default function AccountScreen() {
       } else {
         await signInWithEmail(email, password);
         await reloadProfile();
-        // v96：登录成功后立刻从云端恢复本地数据（设置/心情/常用地点），
-        // 强制拉取（force），不受「当日已恢复」限制，确保重装后首次登录必恢复。
-        void import('@/lib/cloudBackup').then((m) => m.restoreFromCloud(true)).catch(() => {});
+        // v97：先恢复云端已有数据，再把当前本地数据回传一次（双向同步）。
+        // 旧逻辑只拉取：若云端为空，永远不会有数据；回传一次即可自愈。
+        void import('@/lib/cloudBackup').then(async (m) => {
+          await m.restoreFromCloud(true).catch(() => false);
+          await m.backupToCloud().catch(() => false);
+        });
         Alert.alert('登录成功', '已恢复你的账号数据', [
           { text: '好的', onPress: () => void load() },
         ]);

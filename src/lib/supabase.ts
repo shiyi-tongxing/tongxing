@@ -122,6 +122,10 @@ async function restoreExistingSession(): Promise<string | null> {
       }
     }
   } catch {}
+  // v97：若本机曾绑定邮箱，绝不能用「旧匿名凭证」恢复出一个匿名账号——那正是
+  // 「用邮箱登录后又变回匿名 / 一返回就掉号」的根因。匿名候选直接跳过，逼上层
+  // 走 EMAIL_LOGIN_REQUIRED 引导用户用邮箱密码登录恢复原账号。
+  const anchor = await import('./emailAnchor').then((m) => m.getEmailAnchor()).catch(() => null);
   for (const c of candidates) {
     try {
       const { error } = await supabase.auth.setSession({
@@ -130,7 +134,17 @@ async function restoreExistingSession(): Promise<string | null> {
       });
       if (!error) {
         const { data } = await supabase.auth.getSession();
-        if (data.session?.user) return data.session.user.id;
+        const user = data.session?.user;
+        if (user) {
+          const isAnon = (user as any).is_anonymous === true
+            || user.app_metadata?.provider === 'anonymous';
+          if (anchor && isAnon) {
+            // 丢弃这个匿名会话，继续找下一个候选；都不行就返回 null 走邮箱登录引导
+            await supabase.auth.signOut().catch(() => {});
+            continue;
+          }
+          return user.id;
+        }
       }
     } catch {}
   }
@@ -201,10 +215,18 @@ export async function getAuthTokens(): Promise<{ accessToken: string; refreshTok
  * App 后台期间原生会 refresh token（refresh_token 轮换），JS 手里的旧 token 已失效；
  * 注入后 JS 与原生统一用同一份，避免 JS 用旧 token 覆盖导致重新登录换 user。
  */
-export async function applyNativeTokens(accessToken: string, refreshToken: string): Promise<boolean> {
+export async function applyNativeTokens(
+  accessToken: string, refreshToken: string, expectedUserId?: string,
+): Promise<boolean> {
   if (!accessToken || !refreshToken) return false;
   const { data } = await supabase.auth.getSession();
   const cur = data.session;
+  // v97：绝不注入「另一个账号」的凭证。安卓原生服务里可能还留着旧匿名账号的 token，
+  // 用户用邮箱登录后若把它注入回来，会把新账号覆盖成旧账号 → 表现为「一返回就掉号」。
+  if (expectedUserId && cur?.user?.id && expectedUserId !== cur.user.id) {
+    console.warn('[同行] 跳过异账号原生凭证注入', expectedUserId, cur.user.id);
+    return false;
+  }
   // 已是同一份则跳过，避免无谓 setSession
   if (cur?.access_token === accessToken && cur?.refresh_token === refreshToken) return true;
   const { error } = await supabase.auth.setSession({
@@ -244,10 +266,12 @@ export async function ensureSessionHealthy(): Promise<string | null> {
   const nearExpiry = !expiresAt || expiresAt * 1000 - Date.now() < 60_000;
 
   if (nearExpiry) {
-    // 安卓：原生常驻服务是后台续期的权威方，先把它的最新凭证注入回来
+    // 安卓：原生常驻服务是后台续期的权威方，先把它的最新凭证注入回来。
+    // v97：只注入「属于当前账号」的原生凭证，否则邮箱账号会被旧匿名 token 覆盖。
     const native = await readNativeTokens();
-    if (native?.accessToken && native?.refreshToken) {
-      await applyNativeTokens(native.accessToken, native.refreshToken);
+    if (native?.accessToken && native?.refreshToken
+        && (!native.userId || native.userId === session.user.id)) {
+      await applyNativeTokens(native.accessToken, native.refreshToken, native.userId || undefined);
     }
     const { error } = await supabase.auth.refreshSession();
     if (error) {
