@@ -1,20 +1,20 @@
 {
   "android": {
     "platform": "android",
-    "version_code": 94,
-    "version_label": "v94",
-    "min_supported_code": 1,
-    "changelog": "v94 更新：安装包改到 GitHub 直链，安卓支持应用内「一键更新」（无需装网盘）；iOS 浏览器直接下载、全能签重装。保留 v93 省电优化与全部功能。",
-    "download_url": "https://github.com/shiyi-tongxing/tongxing/releases/download/v94/tongxing-v94.apk",
+    "version_code": 98,
+    "version_label": "v98",
+    "min_supported_code": 98,
+    "changelog": "v98：根治 iOS 地图白屏——瓦片检测改为真实可见像素、连续两次确认才显示，地图消失自动重绘或重建；含 v97 账号防掉修复。",
+    "download_url": "https://gh-proxy.com/https://github.com/shiyi-tongxing/tongxing/releases/download/v98/tongxing-v98.apk",
     "extract_code": "5201"
   },
   "ios": {
     "platform": "ios",
-    "version_code": 94,
-    "version_label": "v94",
-    "min_supported_code": 1,
-    "changelog": "v94 更新：安装包改到 GitHub 直链，安卓支持应用内「一键更新」（无需装网盘）；iOS 浏览器直接下载、全能签重装。保留 v93 省电优化与全部功能。",
-    "download_url": "https://github.com/shiyi-tongxing/tongxing/releases/download/v94/tongxing-v94.ipa",
+    "version_code": 98,
+    "version_label": "v98",
+    "min_supported_code": 98,
+    "changelog": "v98：根治 iOS 地图白屏——瓦片检测改为真实可见像素、连续两次确认才显示，地图消失自动重绘或重建；含 v97 账号防掉修复。",
+    "download_url": "https://gh-proxy.com/https://github.com/shiyi-tongxing/tongxing/releases/download/v98/tongxing-v98.ipa",
     "extract_code": "5201"
   }
 }
