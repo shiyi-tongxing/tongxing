@@ -1,0 +1,42 @@
+name: Publish v95 IPA to Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      artifact_run_id:
+        description: 'IPA build run id (from Build iOS Unsigned IPA run)'
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download IPA artifact from build run
+        uses: actions/download-artifact@v4
+        with:
+          name: couple-location-unsigned-ipa
+          path: ./artifact
+          run-id: ${{ github.event.inputs.artifact_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Rename and verify
+        run: |
+          ls -la ./artifact
+          IPA=$(find ./artifact -name '*.ipa' | head -1)
+          echo "IPA=$IPA"
+          test -n "$IPA" && test -s "$IPA"
+          cp "$IPA" ./tongxing-v95.ipa
+          ls -la ./tongxing-v95.ipa
+
+      - name: Upload to v95 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create v95 ./tongxing-v95.ipa --repo shiyi-tongxing/tongxing --title "同行 v95 · iOS地图白屏修复" --notes "修复 iOS 冷启动地图偶发白屏：周期性自愈检测+瓦片重绘。仅 iOS 更新，安卓仍为 v94。" || \
+          gh release upload v95 ./tongxing-v95.ipa --repo shiyi-tongxing/tongxing --clobber
+          echo "=== uploaded ==="
+          gh release view v95 --repo shiyi-tongxing/tongxing --json assets

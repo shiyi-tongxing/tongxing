@@ -96,6 +96,12 @@ export function PartnerMap({ snapshot, moodEmoji }: Props) {
       return;
     }
 
+    // v95：首次尺寸上报，仅用于诊断日志，不参与失败判定
+    if (msg.type === 'sizeinfo') {
+      console.log('[同行] 地图首次尺寸 h=', msg.h, '瓦片=', msg.loaded);
+      return;
+    }
+
     if (msg.type !== 'tilecheck') return;
     // v86：容器高度为 0 说明 iOS 首次布局还没撑开，不算真正失败——
     // 让 WebView 内的 ResizeObserver/fixSize 继续处理，这里不触发重建。
@@ -123,12 +129,13 @@ export function PartnerMap({ snapshot, moodEmoji }: Props) {
     setMapKey((k) => k + 1);
   };
 
-  // 超时兜底：进入 loading 后若长时间未收到渲染成功回执，切换为可重试状态
+  // 超时兜底：与 HTML 内周期性自愈（最多 15 次 × 1.2s ≈ 18s）匹配，
+  // 给足自愈时间再切 failed，避免误把「正在自愈」显示成「加载失败」。
   React.useEffect(() => {
     if (renderState !== 'loading') return;
     const timer = setTimeout(() => {
       if (!everRendered.current) setRenderState('failed');
-    }, 7000);
+    }, 20000);
     return () => clearTimeout(timer);
   }, [renderState, mapKey]);
 
@@ -295,9 +302,10 @@ ${leafletJs}
       if (window.ResizeObserver) {
         try { new ResizeObserver(fixSize).observe(document.getElementById('map')); } catch(e){}
       }
-      L.tileLayer('${tileUrl}', {
+      var tileLayer = L.tileLayer('${tileUrl}', {
         ${tileSubdomains} maxZoom: ${isAbroad ? '19' : '18'}, minZoom: 3
       }).addTo(map);
+      map.__tileLayer = tileLayer; // v95：供周期性自愈重绘瓦片使用
       marker = L.marker([initLat, initLon], { icon: makeIcon(initEmoji) }).addTo(map);
       circle = L.circle([initLat, initLon], { radius:120, color:'rgba(255,92,138,0.35)',
         weight:1, fillColor:'rgba(255,92,138,0.12)', fillOpacity:1 }).addTo(map);
@@ -337,17 +345,39 @@ ${leafletJs}
       if (Array.isArray(window.__target)) {
         window.__updatePartner(window.__target[0], window.__target[1], window.__target[2]);
       }
-      // 瓦片渲染检测（给网络瓦片一点加载时间）
-      // v86：把容器高度一起回报，0 高度时即使瓦片数为 0 也先重算尺寸再判定，
-      // 避免 iOS 首次布局时序导致误判为失败/白屏。
-      setTimeout(function(){
-        var el = document.getElementById('map');
-        var h = el ? el.clientHeight : 0;
-        fixSize();
-        setTimeout(function(){
-          post({type:'tilecheck', loaded: document.querySelectorAll('img.leaflet-tile-loaded').length, h: h});
-        }, 300);
-      }, 2500);
+      // v95：瓦片渲染检测改为「周期性自愈」，根治 iOS 冷启动偶发白屏。
+      // 旧版只在 2.5 秒时检测一次：那一刻若容器高度还是 0（被原生端忽略）或瓦片
+      // 尚未加载完（网络慢），就再无第二次机会 → 永久粉底空白，只能杀进程重开。
+      // 新版每 1.2 秒检测一次，容器为 0 就持续 invalidateSize，瓦片为 0 就主动
+      // 重绘瓦片层，直到真正渲染成功；连续 15 次（18 秒）仍失败才由原生端兜底。
+      var checkCount = 0;
+      var tileLayerRef = null;
+      try { tileLayerRef = map.__tileLayer; } catch(e){}
+      function checkTiles(){
+        checkCount++;
+        try {
+          var el = document.getElementById('map');
+          // 每次检测都先重算尺寸：iOS 嵌在 ScrollView 里高度可能延迟撑开
+          fixSize();
+          var h = el ? el.clientHeight : 0;
+          var loaded = document.querySelectorAll('img.leaflet-tile-loaded').length;
+          if (loaded > 0 && h > 0) {
+            // 真正渲染成功，上报一次 ready 后停止轮询
+            post({type:'tilecheck', loaded: loaded, h: h});
+            return;
+          }
+          // 高度已撑开但瓦片仍为 0：主动重绘瓦片层，逼 Leaflet 重新请求
+          if (h > 0 && loaded === 0 && tileLayerRef && checkCount % 3 === 0) {
+            try { tileLayerRef.redraw(); } catch(e){}
+          }
+          // 首帧就把最新高度报给原生（此前 h=0 被忽略的问题）
+          if (checkCount === 1) {
+            post({type:'sizeinfo', h: h, loaded: loaded});
+          }
+        } catch(e){}
+        if (checkCount < 15) setTimeout(checkTiles, 1200);
+      }
+      setTimeout(checkTiles, 800);
     } catch(e) {
       post({type:'maperror', msg:'init:'+String(e)});
     }
