@@ -1,11 +1,11 @@
 {
   "android": {
     "platform": "android",
-    "version_code": 100,
-    "version_label": "v100",
+    "version_code": 101,
+    "version_label": "v101",
     "min_supported_code": 99,
-    "changelog": "v100：修复激活页邮箱登录卡死（点已有账号又被弹回激活页、登录后进不了首页）。现在激活页可直接输入邮箱密码登录恢复，登录后自动校验激活状态进入首页。含 v99 下载提速、v98 地图修复、v97 账号防掉。",
-    "download_url": "https://gh-proxy.com/https://github.com/shiyi-tongxing/tongxing/releases/download/v100/tongxing-v100.apk",
+    "changelog": "v101：更新提示改为每次都弹，弹窗新增「本次不更新」(本次跳过、重启后仍提示)。含 v100 激活页邮箱登录卡死修复、v99 下载提速、v98 地图修复、v97 账号防掉。",
+    "download_url": "https://gh-proxy.com/https://github.com/shiyi-tongxing/tongxing/releases/download/v101/tongxing-v101.apk",
     "extract_code": "5201"
   },
   "ios": {
