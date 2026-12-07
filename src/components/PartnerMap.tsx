@@ -397,20 +397,27 @@ ${leafletJs}
           if (checkCount === 1) post({type:'sizeinfo', h: h, loaded: loaded});
           if (h <= 0) {
             // 容器还没撑开：持续重算，等待布局
-            if (checkCount < 15) setTimeout(checkTiles, 1200);
+            if (checkCount < 90) setTimeout(checkTiles, 1200);
             return;
           }
           if (loaded > 0) {
             visibleStreak++;
             goneStreak = 0;
             if (!everReady) {
-              if (visibleStreak >= 2) {
+              // v102 修复：首帧可见即上报 ready。
+              // v98 原逻辑要求 visibleStreak>=2，但第 1 次检测到瓦片时不足 2 不上报，
+              // 且下面的心跳 setTimeout 被 everReady 条件挡住 → 检测链断裂 →
+              // 永不报 ready → 遮罩误显示「地图加载失败」（实际瓦片正常显示）。
+              // visibleTiles() 已检查 class+complete+naturalWidth+布局面积四重条件，
+              // 单次可见已足够可靠，无需连续 2 次。
+              if (visibleStreak >= 1) {
                 everReady = true;
                 post({type:'tilecheck', loaded: loaded, h: h});
               }
             }
-            // 就绪后仍低频心跳（每 3 秒），确认瓦片持续可见
-            if (everReady && checkCount < 90) setTimeout(checkTiles, 3000);
+            // v102 修复：心跳无条件安排，确保检测链不断。
+            // 未 ready → 1.2s 后继续检测；已 ready → 3s 低频心跳（瓦片消失可自愈）。
+            if (checkCount < 90) setTimeout(checkTiles, everReady ? 3000 : 1200);
             return;
           }
           // 可见瓦片为 0
@@ -420,7 +427,7 @@ ${leafletJs}
             goneStreak++;
             if (goneStreak >= 3) { post({type:'mapstalled', h: h}); return; }
           }
-          if (checkCount < 15) setTimeout(checkTiles, 1200);
+          if (checkCount < 90) setTimeout(checkTiles, 1200);
         } catch(e){}
       }
       setTimeout(checkTiles, 800);
