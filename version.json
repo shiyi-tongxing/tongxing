@@ -10,11 +10,11 @@
   },
   "ios": {
     "platform": "ios",
-    "version_code": 102,
-    "version_label": "v102",
+    "version_code": 103,
+    "version_label": "v103",
     "min_supported_code": 99,
-    "changelog": "v102：修复双端地图明明正常显示却弹出「地图加载失败，点按重试」遮罩（v98检测链断裂导致ready永不报告）。含v101更新提示每次都弹+本次不更新、v100登录卡死修复。",
-    "download_url": "https://vrxpmzashzvuzhbizqph.supabase.co/storage/v1/object/public/releases/tongxing-v102.ipa",
+    "changelog": "v103：安卓新增「一键申请全部权限」——点一下依次弹窗申请定位(含后台)、通知、忽略电池优化，实时显示每项权限状态。iOS 功能不变。",
+    "download_url": "https://vrxpmzashzvuzhbizqph.supabase.co/storage/v1/object/public/releases/tongxing-v103.ipa",
     "extract_code": "5201"
   }
 }
