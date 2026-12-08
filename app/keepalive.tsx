@@ -19,6 +19,7 @@ import { detectDeviceFamily, deviceModelLabel } from '@/lib/device';
 import {
   isKeepAliveNative, isIgnoringBattery, requestIgnoreBattery,
   isAccessibilityOn, openAccessibilitySettings, isProcessAlive,
+  auditPermissions, requestAllPermissions, type PermissionStatus,
 } from '@/lib/keepalive';
 
 type Step = {
@@ -165,18 +166,64 @@ export default function KeepAliveScreen() {
   const [ignoreBattery, setIgnoreBattery] = useState(false);
   const [a11yOn, setA11yOn] = useState(false);
   const [procAlive, setProcAlive] = useState(true);
+  const [perms, setPerms] = useState<PermissionStatus | null>(null);
+  const [applying, setApplying] = useState(false);
+
+  const refreshPerms = React.useCallback(async () => {
+    try { setPerms(await auditPermissions()); } catch {}
+  }, []);
 
   React.useEffect(() => {
+    void refreshPerms();
     if (!isKeepAliveNative()) return;
     const check = async () => {
       setIgnoreBattery(await isIgnoringBattery());
       setA11yOn(await isAccessibilityOn());
       setProcAlive(await isProcessAlive());
+      void refreshPerms();
     };
     void check();
     const t = setInterval(() => void check(), 4000);
     return () => clearInterval(t);
-  }, []);
+  }, [refreshPerms]);
+
+  const handleApplyAll = async () => {
+    setApplying(true);
+    try {
+      const result = await requestAllPermissions();
+      setPerms(result);
+      setIgnoreBattery(result.battery);
+      setA11yOn(result.accessibility);
+      const missing: string[] = [];
+      if (!result.fgLocation || !result.bgLocation) missing.push('定位');
+      if (!result.notification) missing.push('通知');
+      if (!result.battery) missing.push('电池优化');
+      if (missing.length === 0) {
+        Alert.alert('已全部申请 ✓', '能自动获取的权限都已开启。若手机是荣耀/华为/小米，请再把下面的「无障碍服务」打开（系统不允许 APP 自己开），即可长期稳定后台运行。');
+      } else {
+        Alert.alert('已发起申请', `已尝试申请全部权限，但以下项可能还未生效：${missing.join('、')}。\n\n如果是定位/通知，请在弹出的系统窗口点「允许」；如果是电池优化，请在弹窗选「允许」。完成后状态会自动刷新。`);
+      }
+    } catch (e: any) {
+      Alert.alert('申请未完成', e.message ?? '请按下面的步骤手动开启');
+    } finally {
+      setApplying(false);
+    }
+  };
+
+  const permRow = (ok: boolean, label: string, hint: string) => (
+    <View style={styles.permRow}>
+      <Ionicons
+        name={ok ? 'checkmark-circle' : 'ellipse-outline'}
+        size={18}
+        color={ok ? theme.colors.green : theme.colors.textSub}
+      />
+      <View style={styles.permRowBody}>
+        <Text style={[styles.permRowLabel, ok && styles.permRowLabelOk]}>{label}</Text>
+        <Text style={styles.permRowHint}>{hint}</Text>
+      </View>
+      <Text style={[styles.permTag, ok && styles.permTagOk]}>{ok ? '已开启' : '未开启'}</Text>
+    </View>
+  );
 
   const toggleDone = (no: number) => setDone((d) => ({ ...d, [no]: !d[no] }));
   const doneCount = steps.filter((s) => done[s.no]).length;
@@ -235,6 +282,34 @@ export default function KeepAliveScreen() {
             </View>
             <Text style={styles.progressText}>{doneCount}/{steps.length} 已完成</Text>
           </View>
+        </View>
+
+        {/* 一键申请：把系统允许 APP 主动申请的权限一次性申请完 */}
+        <View style={styles.oneTapCard}>
+          <View style={styles.oneTapHeader}>
+            <Ionicons name="sparkles-outline" size={20} color={theme.colors.primary} />
+            <Text style={styles.oneTapTitle}>一键申请全部权限</Text>
+          </View>
+          <Text style={styles.oneTapDesc}>
+            点一下，定位（含后台）、通知、电池优化会依次弹出授权窗口，点「允许」即可，不用自己进设置找。
+          </Text>
+          <TouchableOpacity style={[styles.oneTapBtn, applying && styles.oneTapBtnBusy]} onPress={handleApplyAll} disabled={applying}>
+            <Ionicons name={applying ? 'reload-outline' : 'flash-outline'} size={20} color="#fff" />
+            <Text style={styles.oneTapBtnText}>{applying ? '正在申请…' : '⚡ 一键申请全部权限'}</Text>
+          </TouchableOpacity>
+
+          {perms && (
+            <View style={styles.permList}>
+              {permRow(perms.fgLocation, '定位权限', '使用前 / 使用时定位')}
+              {permRow(perms.bgLocation, '后台定位', '关掉 APP 也能定位')}
+              {permRow(perms.notification, '通知权限', '常驻保活通知（静默）')}
+              {Platform.OS === 'android' && permRow(perms.battery, '忽略电池优化', '系统不再冻结同行')}
+            </View>
+          )}
+          <TouchableOpacity style={styles.recheckBtn} onPress={() => void refreshPerms()}>
+            <Ionicons name="refresh-outline" size={15} color={theme.colors.primary} />
+            <Text style={styles.recheckText}>授权后点此刷新状态</Text>
+          </TouchableOpacity>
         </View>
 
         {isKeepAliveNative() && (
@@ -441,4 +516,28 @@ const styles = StyleSheet.create({
   boundaryText: { fontSize: 11, color: '#A96B20', lineHeight: 17, marginTop: 6 },
   footNote: { flexDirection: 'row', alignItems: 'flex-start', marginHorizontal: 20, marginTop: 20, gap: 6 },
   footText: { flex: 1, fontSize: 11, color: theme.colors.textSub, lineHeight: 17 },
+  oneTapCard: {
+    backgroundColor: theme.colors.card, borderRadius: theme.radius.lg,
+    marginHorizontal: 16, marginTop: 14, padding: 18,
+    borderWidth: 2, borderColor: theme.colors.primary,
+  },
+  oneTapHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  oneTapTitle: { fontSize: theme.font.md, fontWeight: '800', color: theme.colors.text },
+  oneTapDesc: { fontSize: theme.font.xs, color: theme.colors.textSub, lineHeight: 18, marginTop: 8 },
+  oneTapBtn: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
+    backgroundColor: theme.colors.primary, borderRadius: 14, paddingVertical: 16, marginTop: 14,
+  },
+  oneTapBtnBusy: { opacity: 0.7 },
+  oneTapBtnText: { color: '#fff', fontSize: theme.font.md, fontWeight: '800' },
+  permList: { marginTop: 14, borderTopWidth: 1, borderTopColor: theme.colors.border, paddingTop: 8 },
+  permRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 9 },
+  permRowBody: { flex: 1 },
+  permRowLabel: { fontSize: theme.font.sm, fontWeight: '700', color: theme.colors.textSub },
+  permRowLabelOk: { color: theme.colors.text },
+  permRowHint: { fontSize: 11, color: theme.colors.textSub, marginTop: 2 },
+  permTag: { fontSize: 11, fontWeight: '700', color: theme.colors.textSub },
+  permTagOk: { color: theme.colors.green },
+  recheckBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, marginTop: 10 },
+  recheckText: { fontSize: theme.font.xs, color: theme.colors.primary, fontWeight: '700' },
 });
