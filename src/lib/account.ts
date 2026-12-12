@@ -160,7 +160,9 @@ export async function finishEmailLink(): Promise<{ done: boolean; message: strin
   // v96：记下邮箱锚点。日后 token 全失效时凭它阻止「静默新建匿名账号」，
   // 引导用户用邮箱登录恢复原 user_id。
   await import('./emailAnchor').then((m) => m.saveEmailAnchor(info.email!)).catch(() => {});
-  return { done: true, message: '绑定完成，以后用这个邮箱密码登录即可恢复数据' };
+  // v105：绑定完成即存凭证，供服务端重置会话后自动恢复登录
+  await import('./emailCredential').then((m) => m.saveCredential(info.email!, pending)).catch(() => {});
+  return { done: true, message: '绑定完成，以后掉号会自动恢复，无需手动登录' };
 }
 
 /** 用邮箱密码登录（卸载重装后恢复老数据） */
@@ -178,6 +180,8 @@ export async function signInWithEmail(email: string, password: string): Promise<
   if (error) throw new Error(mapAuthError(error.message));
   // v96：登录成功即写锚点，确保此后 token 失效不会新建匿名账号
   await import('./emailAnchor').then((m) => m.saveEmailAnchor(email)).catch(() => {});
+  // v105：登录成功即把凭证存入设备加密存储，供服务端重置会话后自动恢复登录
+  await import('./emailCredential').then((m) => m.saveCredential(email, password)).catch(() => {});
 }
 
 /** 修改密码（已绑定邮箱的账号） */
