@@ -139,7 +139,7 @@ async function restoreExistingSession(): Promise<string | null> {
           const isAnon = (user as any).is_anonymous === true
             || user.app_metadata?.provider === 'anonymous';
           if (anchor && isAnon) {
-            // 丢弃这个匿名会话，继续找下一个候选；都不行就返回 null 走邮箱登录引导
+            // 丢弃这个匿名会话，继续找下一个候选；都不行就走 v105 自动邮箱登录
             await supabase.auth.signOut().catch(() => {});
             continue;
           }
@@ -148,6 +148,42 @@ async function restoreExistingSession(): Promise<string | null> {
       }
     } catch {}
   }
+
+  // v105：服务端批量重置会话时，本机 token / 镜像 / 原生凭证可能同时失效。
+  // 若本机安全存储里有邮箱凭证，自动重新登录恢复原账号（user_id 不变），
+  // 无需用户手动操作。必须校验登录得到的邮箱与本机锚点一致，杜绝串号。
+  try {
+    const cred = await import('./emailCredential').then((m) => m.loadCredential()).catch(() => null);
+    if (cred?.email && cred?.password) {
+      // 若锚点存在且与凭证邮箱不符，拒绝登录（防止旧凭证覆盖另一个账号）
+      if (anchor && anchor.trim().toLowerCase() !== cred.email.trim().toLowerCase()) {
+        return null;
+      }
+      const { error } = await supabase.auth.signInWithPassword({
+        email: cred.email,
+        password: cred.password,
+      });
+      if (!error) {
+        const { data } = await supabase.auth.getSession();
+        const user = data.session?.user;
+        if (user) {
+          // 确认不是匿名账号，且邮箱与凭证一致
+          const email = (user.email || '').toLowerCase();
+          const isAnon = (user as any).is_anonymous === true
+            || user.app_metadata?.provider === 'anonymous';
+          if (!isAnon && email === cred.email.trim().toLowerCase()) {
+            console.log('[同行] v105 自动恢复登录成功:', email);
+            return user.id;
+          }
+          // 登录得到的账号与预期不符，立即登出，绝不返回错误 user
+          await supabase.auth.signOut().catch(() => {});
+        }
+      } else {
+        console.warn('[同行] v105 自动恢复登录失败:', error.message);
+      }
+    }
+  } catch {}
+
   return null;
 }
 
