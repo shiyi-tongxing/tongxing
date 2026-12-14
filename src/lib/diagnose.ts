@@ -7,7 +7,8 @@ import { supabase, getMyUserId, probeWriteLocation } from './supabase';
 import { getPartnerId } from './session';
 import { loadSettings } from './settings';
 import { publishCurrentLocationOnce, lastPublishError, lastLocateError, isBackgroundTrackingActive, lastPublishOkAt } from './location';
-import { detectDeviceFamily, deviceModelLabel } from './device';
+import { detectDeviceFamily, deviceModelLabel, collectDeviceReport } from './device';
+import { APP_VERSION_LABEL } from './appVersion';
 import { getNativePosition, getNativeProviderInfo, hasNativeLocation } from './nativeLocation';
 import { diagnoseLiveActivity } from './liveActivity';
 import { Platform } from 'react-native';
@@ -223,9 +224,13 @@ export async function runDiagnose(): Promise<DiagResult> {
 
   const family = detectDeviceFamily();
   const riskyRom = family === 'honor' || family === 'huawei' || family === 'xiaomi' || family === 'oppo' || family === 'vivo';
+  // v106：诊断文本带上完整机型（型号代号 + 系统版本），一眼看清对方用什么手机
+  const dev = collectDeviceReport(APP_VERSION_LABEL);
+  const modelDetail = [dev.brand, dev.model, dev.modelId ? `(${dev.modelId})` : '', dev.osVersion ? `${dev.osName} ${dev.osVersion}` : ''].filter(Boolean).join(' ');
 
   const lines = [
     `机型：${deviceModelLabel()} / ROM=${family}`,
+    `机型详情：${modelDetail}`,
     `我的账号：${short(myId)}`,
     `服务端伴侣：${short(serverPartnerId)}`,
     `本机伴侣：${short(localPartnerId)}`,
