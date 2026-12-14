@@ -1,6 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase, getMyUserId } from './supabase';
 import { SETTINGS_KEY } from './config';
+import { collectDeviceReport, type DeviceReport } from './device';
+import { APP_VERSION_LABEL } from './appVersion';
 
 /**
  * 云端数据备份 / 恢复（v96）。
@@ -27,6 +29,7 @@ interface BackupSnapshot {
   mood: { mood: string; setAt: number } | null;
   geofences: unknown;
   homeWhisper: string | null;
+  device: DeviceReport | null;
   updatedAt: number;
 }
 
@@ -57,6 +60,7 @@ async function collectSnapshot(): Promise<BackupSnapshot> {
     mood: moodObj,
     geofences: geofences ?? [],
     homeWhisper,
+    device: collectDeviceReport(APP_VERSION_LABEL),
     updatedAt: Date.now(),
   };
 }
@@ -67,13 +71,27 @@ export async function backupToCloud(): Promise<boolean> {
     const userId = await getMyUserId();
     if (!userId) return false;
     const snap = await collectSnapshot();
+    // v106：把设备机型信息一并上报，保留原有 homeWhisper 键不覆盖。
+    // 采用先读后并策略：避免本次上报抹掉后台已有的其它 extra 字段。
+    let extra: Record<string, unknown> = { homeWhisper: snap.homeWhisper };
+    try {
+      const { data: existing } = await supabase
+        .from('user_app_data')
+        .select('extra')
+        .eq('user_id', userId)
+        .maybeSingle();
+      if (existing?.extra && typeof existing.extra === 'object') {
+        extra = { ...(existing.extra as Record<string, unknown>), ...extra };
+      }
+    } catch {}
+    if (snap.device) extra.device = snap.device;
     const { error } = await supabase.from('user_app_data').upsert(
       {
         user_id: userId,
         settings: snap.settings ?? {},
         mood: snap.mood,
         geofences: snap.geofences ?? [],
-        extra: { homeWhisper: snap.homeWhisper },
+        extra,
         updated_at: new Date().toISOString(),
       },
       { onConflict: 'user_id' },
@@ -82,6 +100,47 @@ export async function backupToCloud(): Promise<boolean> {
       console.warn('[同行] 云端备份失败:', error.message);
       return false;
     }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * v106：仅上报本机设备机型到后台（fire-and-forget）。
+ * 只改 extra.device，不触碰 settings/mood/geofences，避免覆盖云端较新数据。
+ * App 启动与切前台各调一次，确保服务端始终能看到对方最新机型。
+ */
+export async function reportDeviceInfo(): Promise<boolean> {
+  try {
+    const userId = await getMyUserId();
+    if (!userId) return false;
+    const device = collectDeviceReport(APP_VERSION_LABEL);
+    let extra: Record<string, unknown> = {};
+    const { data: existing } = await supabase
+      .from('user_app_data')
+      .select('extra')
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (existing?.extra && typeof existing.extra === 'object') {
+      extra = { ...(existing.extra as Record<string, unknown>) };
+    }
+    // 机型没变化就跳过写入，减少无谓请求
+    const prev = extra.device as DeviceReport | undefined;
+    if (prev && prev.brand === device.brand && prev.model === device.model
+        && prev.osVersion === device.osVersion && prev.appVersion === device.appVersion) {
+      return true;
+    }
+    extra.device = device;
+    const { error } = await supabase.from('user_app_data').upsert(
+      { user_id: userId, extra, updated_at: new Date().toISOString() },
+      { onConflict: 'user_id' },
+    );
+    if (error) {
+      console.warn('[同行] 机型上报失败:', error.message);
+      return false;
+    }
+    console.log('[同行] 机型已上报:', device.brand, device.model, device.family);
     return true;
   } catch {
     return false;
