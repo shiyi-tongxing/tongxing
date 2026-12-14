@@ -29,3 +29,37 @@ export function needsKeepAliveGuide(): boolean {
   const family = detectDeviceFamily();
   return family === 'honor' || family === 'huawei' || family === 'xiaomi' || family === 'oppo' || family === 'vivo';
 }
+
+export interface DeviceReport {
+  family: DeviceFamily;
+  brand: string;
+  manufacturer: string;
+  model: string;         // 商业型号名，如 "PKW110" / "iPhone 16 Pro"
+  modelId: string;       // 硬件代号，如 "PHK110"
+  osName: string;        // Android / iOS
+  osVersion: string;     // 系统版本
+  sdkVersion: number | null;
+  isTablet: boolean;
+  appVersion: string;
+  reportedAt: string;
+}
+
+/**
+ * v106：采集完整设备信息，上报到后台，便于远程识别机型、给出精确的保活设置路径。
+ * 纯同步、只读系统属性，无隐私数据（不含 IMEI/手机号/位置）。
+ */
+export function collectDeviceReport(appVersion: string): DeviceReport {
+  return {
+    family: detectDeviceFamily(),
+    brand: Device.brand ?? '',
+    manufacturer: Device.manufacturer ?? '',
+    model: Device.modelName ?? '',
+    modelId: Device.modelId ?? '',
+    osName: Device.osName ?? Platform.OS,
+    osVersion: Device.osVersion ?? '',
+    sdkVersion: Device.osVersion ? Number(Device.osVersion) || null : null,
+    isTablet: Device.deviceType === Device.DeviceType.TABLET,
+    appVersion,
+    reportedAt: new Date().toISOString(),
+  };
+}
